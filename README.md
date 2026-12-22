@@ -281,7 +281,8 @@ export REDSHIFT_MCP_TOOLSETS=examples
 | `SqlTemplates` | `redshift/templates.py` | 从 `.sql` 文件加载模板，加载时检查它是单条只读语句，并列出占位符 |
 | `catalog` | `redshift/catalog.py` | 列出可读对象、查看列和样例 |
 | `guard` | `redshift/guard.py` | 只读语句检查，可单独使用 |
-| `default_api()` | `redshift/__init__.py` | 本进程共用的 `DataApi`，首次使用时检查不是数据库超级用户 |
+| `open_api(settings)` | `redshift/__init__.py` | 创建一个 `DataApi`，并确认数据库用户不是超级用户，确认不了就拒绝。连接第二个 Redshift 时用它，不要直接创建 `DataApi` |
+| `default_api()` | 同上 | 本进程共用的 `DataApi`，首次使用时按环境变量调用 `open_api` |
 
 ### 按用户过滤：会话变量加行级安全
 

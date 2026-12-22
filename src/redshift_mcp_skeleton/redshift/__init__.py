@@ -9,7 +9,8 @@ fit how the data platform serves data, or none of them.
     SqlTemplates   reviewed SQL in .sql files with :name placeholders (templates.py)
     catalog        list readable tables, describe one (catalog.py)
     guard          the read-only statement check on its own (guard.py)
-    default_api()  the DataApi of this server process, configured from the environment
+    open_api(settings)   a DataApi whose database user is known not to be a superuser
+    default_api()        the one of this server process, configured from the environment
 """
 
 from __future__ import annotations
@@ -32,8 +33,16 @@ __all__ = [
     "Settings",
     "SqlTemplates",
     "default_api",
+    "open_api",
     "translate_aws_error",
 ]
+
+
+def open_api(settings: Settings) -> DataApi:
+    """Connect, and refuse a database superuser. Use it for a second Redshift as well."""
+    api = DataApi(settings)
+    api.ensure_not_superuser()
+    return api
 
 
 @lru_cache(maxsize=1)
@@ -43,6 +52,4 @@ def default_api() -> DataApi:
     A failure here (bad configuration, superuser identity) is not cached, so
     the next tool call checks again after the operator fixes the setup.
     """
-    api = DataApi(Settings.from_env())
-    api.ensure_not_superuser()
-    return api
+    return open_api(Settings.from_env())

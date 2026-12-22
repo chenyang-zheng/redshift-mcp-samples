@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 
 from fakes import FakeClient, read_only_batch
+from redshift_mcp_skeleton.redshift import default_api, open_api
 from redshift_mcp_skeleton.redshift.config import ConfigError, Settings
 from botocore.exceptions import ClientError, NoCredentialsError
 
@@ -133,6 +134,30 @@ def whoami(is_superuser):
 def test_superuser_identity_is_refused():
     with pytest.raises(ConfigError, match="superuser"):
         DataApi(SETTINGS, client=whoami(True)).ensure_not_superuser()
+
+
+@pytest.mark.parametrize("rows", [[], [[{"stringValue": "someone"}, {"isNull": True}]]], ids=["no row", "null"])
+def test_an_unclear_answer_is_refused_like_a_superuser(rows):
+    client = read_only_batch([("current_user", "name"), ("usesuper", "bool")], rows)
+    with pytest.raises(ConfigError, match="Could not confirm.*REDSHIFT_MCP_ALLOW_SUPERUSER=1"):
+        DataApi(SETTINGS, client=client).ensure_not_superuser()
+
+
+def test_every_way_to_open_a_connection_checks_for_a_superuser(monkeypatch):
+    class Session:
+        def client(self, *args, **kwargs):
+            return whoami(True)
+
+    monkeypatch.setattr(Settings, "session", lambda self: Session())
+    monkeypatch.setattr("redshift_mcp_skeleton.redshift.data_api._shield_statement_error", lambda client: None)
+    monkeypatch.setenv("REDSHIFT_MCP_WORKGROUP", "wg")
+    monkeypatch.setenv("REDSHIFT_MCP_DATABASE", "db")
+    monkeypatch.delenv("REDSHIFT_MCP_ALLOW_SUPERUSER", raising=False)
+    default_api.cache_clear()
+    with pytest.raises(ConfigError, match="is a superuser"):
+        open_api(SETTINGS)
+    with pytest.raises(ConfigError, match="is a superuser"):
+        default_api()
 
 
 def test_ordinary_user_passes_the_superuser_check():

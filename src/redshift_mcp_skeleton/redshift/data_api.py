@@ -92,6 +92,12 @@ def _convert(cell: dict, type_name: str) -> Any:
 
 
 class DataApi:
+    """One connection target. Creating it checks nothing about the database user.
+
+    Get one from open_api(settings) or default_api() in redshift/__init__.py:
+    they also refuse to serve as a database superuser.
+    """
+
     def __init__(self, settings: Settings, *, client=None):
         settings.validate()
         self.settings = settings
@@ -216,7 +222,8 @@ class DataApi:
         A superuser ignores every GRANT, so the schema-level restriction (the
         real security boundary) would not apply. This happens more easily than
         it sounds: Redshift Serverless signs an IAM administrator in as a
-        superuser when no narrower role is assumed first.
+        superuser when no narrower role is assumed first. Only a clear "no"
+        passes; an answer that says nothing either way is refused too.
         """
         if self.settings.allow_superuser:
             return
@@ -224,13 +231,17 @@ class DataApi:
             "SELECT current_user, usesuper FROM pg_user WHERE usename = current_user",
             name=STATEMENT_NAME + ":whoami",
         )
-        if result.rows and result.rows[0][1]:
-            raise ConfigError(
-                f"The database user {result.rows[0][0]!r} is a superuser, so GRANT-based restrictions "
-                "do not apply to it. Point the server at a least-privilege identity (REDSHIFT_MCP_ROLE_ARN, "
-                "REDSHIFT_MCP_DB_USER or REDSHIFT_MCP_SECRET_ARN), or set REDSHIFT_MCP_ALLOW_SUPERUSER=1 "
-                "to accept the risk."
-            )
+        if result.rows and result.rows[0][1] is False:
+            return
+        if result.rows and result.rows[0][1] is True:
+            found = f"The database user {result.rows[0][0]!r} is a superuser, so GRANT-based restrictions do not apply to it."
+        else:
+            found = "Could not confirm that the database user is not a superuser."
+        raise ConfigError(
+            f"{found} Point the server at a least-privilege identity (REDSHIFT_MCP_ROLE_ARN, "
+            "REDSHIFT_MCP_DB_USER or REDSHIFT_MCP_SECRET_ARN), or set REDSHIFT_MCP_ALLOW_SUPERUSER=1 "
+            "to accept the risk."
+        )
 
     def _result(self, statement_id: str, desc: dict, max_rows: int | None) -> QueryResult:
         result = QueryResult(
