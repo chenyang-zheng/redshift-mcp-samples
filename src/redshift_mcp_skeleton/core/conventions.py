@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import inspect
 import re
-from typing import Iterable
+from typing import Any, Iterable
 
-from .caller import Caller
+from pydantic import TypeAdapter
+
+from .caller import Caller, CallerFromModel
 from .tooling import HARD_MAX_ROWS, ToolSpec
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
@@ -18,11 +20,24 @@ MIN_DESCRIPTION_CHARS = 20
 
 # A parameter with one of these names lets the model say who it is acting
 # for. Identity comes from the server: declare a parameter of type Caller.
+# The list is a reminder, not a proof: it cannot know every name (`email`,
+# `employee_no`, ...), so reviewers still have to look.
 IDENTITY_NAMES = frozenset({
     "user", "user_id", "userid", "user_name", "username",
     "caller", "caller_id", "principal", "principal_id",
     "on_behalf_of", "impersonate", "tenant", "tenant_id",
 })
+
+
+def _contains_caller(annotation: Any) -> bool:
+    """Whether a Caller sits anywhere inside this type (see Caller for how it tells)."""
+    try:
+        TypeAdapter(annotation)
+    except CallerFromModel:
+        return True
+    except Exception:  # not a type pydantic can handle; the SDK reports that on its own
+        return False
+    return False
 
 
 def problems(specs: Iterable[ToolSpec]) -> list[str]:
@@ -48,6 +63,11 @@ def problems(specs: Iterable[ToolSpec]) -> list[str]:
                 callers += 1
             elif p.annotation is p.empty:
                 found.append(f"{where}: parameter {p.name!r} needs a type annotation")
+            elif _contains_caller(p.annotation):
+                found.append(
+                    f"{where}: parameter {p.name!r} would let the model fill in the caller; annotate it as plain "
+                    "`Caller` (no Optional, Annotated or subclass). The call is refused when there is no caller"
+                )
             elif p.name.lower() in IDENTITY_NAMES:
                 found.append(
                     f"{where}: parameter {p.name!r} would let the model choose whose data to read; "

@@ -6,16 +6,18 @@ import json
 import logging
 from datetime import date
 from decimal import Decimal
+from typing import Annotated, Optional
 
 import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel
 
 from redshift_mcp_skeleton.core import (
     Caller, ConventionError, InvalidInput, NotAllowed, Result, SetupRequired, ToolFailure, TryAgainLater,
     env_identity, register, tool,
 )
-from redshift_mcp_skeleton.core.caller import ENV_CALLER_ID
+from redshift_mcp_skeleton.core.caller import ENV_CALLER_ID, CallerFromModel
 from redshift_mcp_skeleton.core.conventions import problems
 from redshift_mcp_skeleton.core.params import Month, TopN
 from redshift_mcp_skeleton.core.tooling import bind, spec_of
@@ -300,6 +302,34 @@ def test_conventions_catch_the_usual_mistakes():
     assert "hides the parameters" in only(anything)
     assert "max_rows must be between" in only(too_many)
     assert "more than one tool" in " | ".join(problems([spec_of(public_figures), spec_of(public_figures)]))
+
+
+class Employee(Caller):
+    """What a student may write to carry extra attributes."""
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [Caller | None, Optional[Caller], Annotated[Caller, "who is asking"], Employee, list[Caller]],
+    ids=str,
+)
+def test_a_caller_the_model_could_fill_in_is_refused_at_start_up(annotation):
+    def my_rows(who) -> dict:
+        """Rows that belong to the current user."""
+        return {}
+
+    my_rows.__annotations__["who"] = annotation
+    spec = spec_of(tool(toolset="t")(my_rows))
+    assert "annotate it as plain `Caller`" in " | ".join(problems([spec]))
+    # Even without the convention check the SDK cannot build such a tool.
+    with pytest.raises(CallerFromModel):
+        MCPServer("x").add_tool(bind(spec, identity=as_alice))
+
+
+def test_a_caller_cannot_hide_inside_a_parameter_model():
+    with pytest.raises(CallerFromModel):
+        class Request(BaseModel):
+            on_behalf_of: Caller
 
 
 def test_register_refuses_tools_that_break_a_convention():

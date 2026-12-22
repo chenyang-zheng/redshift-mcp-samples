@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from .errors import SetupRequired
 
@@ -29,14 +29,30 @@ ENV_CALLER_ID = "REDSHIFT_MCP_CALLER_ID"
 _USER_ID = re.compile(r"^[A-Za-z0-9_.@:\-]{1,128}$")
 
 
+class CallerFromModel(TypeError):
+    """A tool is declared in a way that would let the model supply the Caller."""
+
+
 @dataclass(frozen=True)
 class Caller:
+    """The user a call is made for. Declare the parameter as plain `Caller`."""
+
     user_id: str
     # Verified attributes of the caller (for example claims of a token), for
     # identity sources that have them.
     claims: Mapping[str, str] = field(default_factory=dict)
 
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+        # The MCP SDK uses pydantic to build tool arguments from what the model
+        # sends. The framework takes a plain `Caller` parameter out before that,
+        # so getting here means a Caller is hidden inside another type, such as
+        # `Caller | None`, and the model could fill it in. Refuse, wherever it is.
+        raise CallerFromModel("a Caller cannot be built from tool arguments")
 
+
+# An identity source: called once per tool call, returns the Caller of that
+# call or None when there is none.
 Identity = Callable[[], "Caller | None"]
 
 
