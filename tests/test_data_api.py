@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from fakes import FakeClient, read_only_batch
+from redshift_mcp_skeleton.core import InvalidInput
 from redshift_mcp_skeleton.redshift import default_api, open_api
 from redshift_mcp_skeleton.redshift.config import ConfigError, Settings
 from botocore.exceptions import ClientError, NoCredentialsError
@@ -88,7 +89,7 @@ def test_read_only_wraps_in_read_only_transaction_and_reads_middle_statement():
     result = DataApi(SETTINGS, client=client).read_only("SELECT region, n FROM mart.mv_x;")
     assert client.batches() == [["BEGIN READ ONLY", "SELECT region, n FROM mart.mv_x", "ROLLBACK"]]
     assert ("get_statement_result", {"Id": "b1:2"}) in client.calls
-    assert result.rows == [["华东", 7]] and result.source_ref == "b1:2"
+    assert result.rows == [["华东", 7]] and result.source_ref == "b1"
 
 
 def test_read_only_rejects_before_any_call():
@@ -218,6 +219,13 @@ def test_a_value_that_cannot_be_bound_is_refused_before_any_call(value):
         DataApi(SETTINGS, client=client).read_only("SELECT 1 WHERE region = :region", {"region": value})
     with pytest.raises(TypeError, match="cannot be bound"):
         DataApi(SETTINGS, client=client).read_only("SELECT 1", session_vars={"app.user_id": value})
+    assert client.calls == []
+
+
+def test_empty_text_is_the_callers_to_correct():
+    client = FakeClient()
+    with pytest.raises(InvalidInput, match="parameter 'region' is empty"):
+        DataApi(SETTINGS, client=client).read_only("SELECT 1 WHERE region = :region", {"region": ""})
     assert client.calls == []
 
 

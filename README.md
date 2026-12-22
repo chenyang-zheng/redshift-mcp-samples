@@ -308,10 +308,10 @@ async def all_rows(session, sql, max_rows=10_000):
 通过参数校验的每次调用写一条 JSON，不论成功还是失败，输出到名为 `redshift_mcp_skeleton.audit` 的日志器，默认进 stderr。
 
 ```json
-{"time": "2026-12-21T16:31:44.008+00:00", "tool": "top_customers_by_cost", "caller": "u_east", "outcome": "ok", "duration_ms": 1312, "arguments": {"top_n": 2}, "row_count": 2, "truncated": false, "source_ref": "<语句编号>:3"}
+{"time": "2026-12-21T16:31:44.008+00:00", "tool": "top_customers_by_cost", "caller": "u_east", "outcome": "ok", "duration_ms": 1312, "arguments": {"top_n": 2}, "row_count": 2, "truncated": false, "source_ref": "<语句编号>"}
 ```
 
-- `source_ref` 是数据源那边的请求编号，不返回给模型。用积木取数时，它是 Data API 的语句编号，24 小时内可用 `aws redshift-data describe-statement` 查到 Redshift 查询编号。返回 `dict` 的工具成功时没有这一项。
+- `source_ref` 是数据源那边的请求编号，不返回给模型。用积木取数时，它是 Data API 的语句编号，24 小时内可用同一个 IAM 角色执行 `aws redshift-data describe-statement --id <语句编号>`，在 `SubStatements` 里查到 Redshift 查询编号（不读表的语句，如 `SELECT 1`，编号为 0）。返回 `dict` 的工具成功时没有这一项。
 - 结果数据从不进入审计记录。
 - 参数值默认记录，超过 4000 个字符的截断，并标明原来有多少字符。参数可能含自由文本或个人信息的工具，设 `@tool(log_args=False)`，这时只记录参数名。
 - `log_args` 只管审计记录。数据库报错可能引用参数值，这类原文会进服务端日志，所以要限制谁能读服务端日志。
@@ -445,7 +445,6 @@ Serverless 加只读角色的策略示例（这一组合实测过）。尖括号
       "Sid": "RunStatements",
       "Effect": "Allow",
       "Action": [
-        "redshift-data:ExecuteStatement",
         "redshift-data:BatchExecuteStatement",
         "redshift-serverless:GetCredentials"
       ],
@@ -531,8 +530,9 @@ Serverless 加只读角色的策略示例（这一组合实测过）。尖括号
 
 - 每次工具调用约 1 到 2 秒，首次调用更久。时间主要花在 Data API 的提交和轮询上，而不是 Redshift 执行。
 - 单次最多返回 1000 行、约 20 万字符，更多的行要分页取。几十万行以上的导出不适合走这里。
+- `REDSHIFT_MCP_TIMEOUT` 只限制 SQL 执行，不限制结果传输。Data API 一页可能有上万行，网络慢时大结果会传很久，所以服务要部署在离 Redshift 近的地方。
 - 批量请求里的参数绑定需要较新的 AWS SDK。本项目在 boto3 1.45.3 上实测，依赖声明也以此为下限。
-- 绑定参数只接受文字、数字、布尔值和日期。空值（`None`）和列表会直接报错，否则会被当成文字 `None`，查出 0 行却没有提示。可选的过滤条件请用另一个 SQL 模板，或约定一个特殊值，例如 `WHERE (:region = 'ALL' OR region = :region)`。
+- 绑定参数只接受文字、数字、布尔值和日期。空值（`None`）和列表会直接报错，否则会被当成文字 `None`，查出 0 行却没有提示。空字符串返回 `invalid_input`，因为 Data API 不接受。可选的过滤条件请用另一个 SQL 模板，或约定一个特殊值，例如 `WHERE (:region = 'ALL' OR region = :region)`。
 - 语句守卫不接受美元符号引用的文本（`$$...$$`），请用单引号。
 - SQL 模板的占位符不能以守卫禁用的关键字命名，例如 `:start`、`:set`。改用 `:start_date` 这样的名字。
 - 参数类型不合格时的报错文字由 MCP 开发包生成，不带类别前缀，但同样会在工具函数执行前拦下。这类调用也没有审计记录，因为框架还没有接手。

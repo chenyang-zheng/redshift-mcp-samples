@@ -24,7 +24,7 @@ from typing import Any, Mapping
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from ..core import HARD_MAX_ROWS, Result, SetupRequired, ToolFailure, TryAgainLater
+from ..core import HARD_MAX_ROWS, InvalidInput, Result, SetupRequired, ToolFailure, TryAgainLater
 from . import guard
 from .config import ConfigError, Settings
 
@@ -66,7 +66,7 @@ class PermissionDenied(QueryError):
 
 @dataclass
 class QueryResult(Result):
-    """A Result plus the column types. Its source_ref is the Data API statement id."""
+    """A Result plus the column types. Its source_ref is the Data API id of the batch."""
 
     column_types: list[str] = field(default_factory=list)
 
@@ -104,6 +104,8 @@ def _bind(params: Mapping[str, Any]) -> list[dict]:
                 f"parameter :{name} is {type(value).__name__}, which cannot be bound. For an optional filter use a second "
                 "SQL template, or an agreed value such as 'ALL' that the SQL tests for; for a list use one parameter per value"
             )
+        if value == "":  # the Data API refuses it, with an error the model would not get to see
+            raise InvalidInput(f"parameter {name!r} is empty; give it a value")
     return [{"name": k, "value": v if isinstance(v, str) else str(v)} for k, v in params.items()]
 
 
@@ -211,7 +213,7 @@ class DataApi:
         max_rows      most rows to hand out in all, never above REDSHIFT_MCP_MAX_ROWS.
                       The result holds the first ones; `more` reads the rest.
         params        values for `:name` placeholders, bound on the server:
-                      text, numbers, booleans and dates. None and lists are refused.
+                      text, numbers, booleans and dates. None, lists and empty text are refused.
         session_vars  session context variables to set before the statement,
                       e.g. {"app.user_id": caller.user_id}. A row-level
                       security policy can read them with current_setting()
@@ -235,7 +237,11 @@ class DataApi:
         sid = self.submit_batch(["BEGIN READ ONLY", *setters, stmt, "ROLLBACK"], bound, name)
         desc = self.wait(sid, timeout_s)
         sub = desc["SubStatements"][1 + len(setters)]
-        return self._result(sub["Id"], sub, max_rows)
+        result = self._result(sub["Id"], sub, max_rows)
+        # The id of the whole batch, as for a failure: describe-statement gives
+        # the Redshift query ids only for the batch, not for a statement in it.
+        result.source_ref = sid
+        return result
 
     def ensure_not_superuser(self) -> None:
         """Refuse to serve as a database superuser.
