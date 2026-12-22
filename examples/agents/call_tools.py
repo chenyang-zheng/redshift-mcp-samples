@@ -5,7 +5,7 @@ instructions, list the tools it offers, call them with JSON arguments.
 
     uv run python examples/agents/call_tools.py                                    # toolset `explore`
     uv run python examples/agents/call_tools.py --toolsets examples --caller u_east
-    uv run python examples/agents/call_tools.py --toolsets explore,examples --list  # only show what can be called
+    uv run python examples/agents/call_tools.py --toolsets examples --list  # only show what can be called
     uv run python examples/agents/call_tools.py --call query '{"sql": "SELECT 1 AS one"}'
 
 Needs the REDSHIFT_MCP_* connection variables in the environment (see the
@@ -143,7 +143,7 @@ async def main(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--toolsets", default="explore", help="comma-separated toolsets to serve: explore, examples")
+    parser.add_argument("--toolsets", default="explore", help="toolset to serve: explore or examples (not both)")
     parser.add_argument("--caller", help="user the server answers on behalf of (sets REDSHIFT_MCP_CALLER_ID)")
     parser.add_argument("--list", action="store_true", help="only show the instructions and the tools")
     parser.add_argument("--call", nargs=2, metavar=("TOOL", "JSON"), help="call one tool with these JSON arguments")

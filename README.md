@@ -47,7 +47,7 @@ flowchart TB
 | `src/redshift_mcp_skeleton/redshift/config.py` | 连接配置，全部来自环境变量 |
 | `src/redshift_mcp_skeleton/tools/explore.py` | 工具集 `explore` |
 | `src/redshift_mcp_skeleton/tools/examples.py` | 工具集 `examples`，SQL 模板在 `tools/sql/` |
-| `tests/` | 169 个单元测试，不需要 AWS 账号即可运行 |
+| `tests/` | 单元测试，不需要 AWS 账号即可运行 |
 | `scripts/smoke_test.py` | 连真实 Redshift 的端到端冒烟测试，只读 |
 | `examples/sql/` | 示例 SQL：只读授权、物化视图、行级安全、动态脱敏 |
 | `examples/agents/` | 调用例子：纯 MCP 客户端脚本、Strands Agent、现成客户端的配置，以及“能调用哪些工具”的清单 |
@@ -92,7 +92,7 @@ flowchart TB
 4. 看调用例子：`examples/agents/README.md` 说明能调用哪些工具、怎么调。不带模型的客户端脚本可以直接跑：
 
    ```bash
-   uv run python examples/agents/call_tools.py --toolsets explore,examples --list
+   uv run python examples/agents/call_tools.py --toolsets examples --list
    ```
 
 ## 配置
@@ -153,7 +153,7 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 |---|---|---|
 | 名称和描述 | 函数名和文档字符串 | 模型据此决定是否调用这个工具 |
 | 参数 | 类型注解 | 生成模型看到的参数表，并在调用前校验 |
-| 行数上限、所属工具集、审计方式 | `@tool(...)` 的参数 | `max_rows`、`toolset`、`log_args` |
+| 行数上限、所属工具集、审计方式、是否接收 SQL | `@tool(...)` 的参数 | `max_rows`、`toolset`、`log_args`、`free_sql` |
 
 函数返回 `Result`（表格数据）或 `dict`（非表格数据）。被 `@tool` 装饰后它仍是普通函数，可以直接调用和测试。
 
@@ -164,6 +164,7 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 | 不能有名为 `user_id`、`username`、`tenant_id` 等的参数 | 模型能填的标识，模型就能改。身份只能来自 `Caller` 类型的参数 |
 | 调用者参数只能写成 `Caller`，不能写成 `Caller \| None`、`Annotated[Caller, ...]` 或子类 | 换了写法，它就成了模型可以填的普通参数。没有调用者时框架会直接拒绝，不需要写成可选 |
 | `@tool` 必须写在所有装饰器的最上面 | 写在它上面的装饰器（如权限检查）经 MCP 调用时不会执行 |
+| 执行模型所写 SQL 的工具要标 `free_sql=True`，且不能与带 `Caller` 的工具同时启用 | 能写 SQL 的一方可以自己改写“当前用户”，读到别人的数据 |
 | 每个参数都要有类型注解 | 没有类型就没有校验 |
 | 必须有描述 | 模型靠描述选工具 |
 | 名称为小写下划线，不重复 | 客户端按名称区分工具 |
@@ -256,7 +257,9 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 export REDSHIFT_MCP_TOOLSETS=examples
 ```
 
-**依赖会话变量区分用户的部署不要启用 `explore`。** 能以该数据库角色执行任意 SQL 的人可以自己写入会话变量，行级安全策略就拦不住他。这类部署只提供固定工具。
+**`explore` 不能与 `examples` 同时启用，否则服务拒绝启动。** `query` 执行模型写的 SQL，能自己写入会话变量，行级安全策略就拦不住它。凡是执行模型所写 SQL 的工具，都要标 `@tool(free_sql=True)`，启动检查据此判断。
+
+分成两个服务运行时，还要使用不同的数据库角色：如果 `explore` 那个服务的角色也能读按用户过滤的视图，限制同样会失效。
 
 加工具集：在 `tools/` 下新建模块，提供 `TOOLS` 和 `INSTRUCTIONS`，再登记到 `server.py` 的 `TOOLSETS`。
 

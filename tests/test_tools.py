@@ -32,7 +32,8 @@ def failing(error):
 
 
 def test_the_shipped_tools_follow_the_conventions():
-    assert problems([spec_of(fn) for fn in explore.TOOLS + examples.TOOLS]) == []
+    for module in (explore, examples):
+        assert problems([spec_of(fn) for fn in module.TOOLS]) == []
     assert {spec_of(fn).toolset for fn in explore.TOOLS} == {"explore"}
     assert {spec_of(fn).toolset for fn in examples.TOOLS} == {"examples"}
 

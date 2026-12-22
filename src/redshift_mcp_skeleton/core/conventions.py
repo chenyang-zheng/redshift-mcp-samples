@@ -29,6 +29,28 @@ IDENTITY_NAMES = frozenset({
 })
 
 
+# A parameter with one of these names most likely carries SQL.
+SQL_NAMES = frozenset({"sql", "sql_text", "statement"})
+
+
+def _mixed_audiences(specs: list[ToolSpec]) -> list[str]:
+    """Tools that run the model's SQL, served next to tools that answer per user.
+
+    Per-user tools tell the database who is asking through a session variable.
+    Whoever can run SQL of their own can set that variable too, and read
+    another user's rows. So the two kinds never share a server.
+    """
+    free = sorted(s.name for s in specs if s.free_sql)
+    per_user = sorted(s.name for s in specs if s.caller_param)
+    if not (free and per_user):
+        return []
+    return [
+        f"free-form SQL ({', '.join(free)}) cannot be served together with tools that answer per user "
+        f"({', '.join(per_user)}): SQL written by the model could change whose rows it reads. "
+        "Enable only one of these toolsets"
+    ]
+
+
 def _contains_caller(annotation: Any) -> bool:
     """Whether a Caller sits anywhere inside this type (see Caller for how it tells)."""
     try:
@@ -41,7 +63,8 @@ def _contains_caller(annotation: Any) -> bool:
 
 
 def problems(specs: Iterable[ToolSpec]) -> list[str]:
-    found: list[str] = []
+    specs = list(specs)
+    found = _mixed_audiences(specs)
     seen: set[str] = set()
     for spec in specs:
         where = f"tool {spec.name!r}"
@@ -63,6 +86,8 @@ def problems(specs: Iterable[ToolSpec]) -> list[str]:
                 callers += 1
             elif p.annotation is p.empty:
                 found.append(f"{where}: parameter {p.name!r} needs a type annotation")
+            elif p.name.lower() in SQL_NAMES and not spec.free_sql:
+                found.append(f"{where}: parameter {p.name!r} looks like SQL from the model; declare @tool(free_sql=True)")
             elif _contains_caller(p.annotation):
                 found.append(
                     f"{where}: parameter {p.name!r} would let the model fill in the caller; annotate it as plain "

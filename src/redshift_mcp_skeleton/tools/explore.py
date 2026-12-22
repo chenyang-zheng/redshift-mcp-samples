@@ -2,8 +2,8 @@
 
 For development and for analysts who are allowed to see everything the
 database role can read. These tools take SQL from the model, so they do not
-belong in a deployment that relies on session variables to tell users apart:
-leave this toolset out there and serve fixed tools only.
+belong in a deployment that relies on session variables to tell users apart.
+`query` is marked free_sql, so the server refuses to start with both.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def describe_table(name: str) -> dict:
     return _sql_from_model(lambda: catalog.describe_table(default_api(), name))
 
 
-@tool(toolset="explore", max_rows=HARD_MAX_ROWS)
+@tool(toolset="explore", max_rows=HARD_MAX_ROWS, free_sql=True)
 def query(sql: str, max_rows: int = 200) -> Result:
     """Run ONE read-only SQL statement (SELECT / WITH / SHOW / EXPLAIN).
 

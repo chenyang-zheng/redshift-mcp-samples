@@ -84,7 +84,7 @@ def ask(agent: Agent, question: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("question", nargs="?", help="omit to type questions interactively")
-    parser.add_argument("--toolsets", default="explore", help="comma-separated toolsets to serve: explore, examples")
+    parser.add_argument("--toolsets", default="explore", help="toolset to serve: explore or examples (not both)")
     parser.add_argument("--caller", help="user the server answers on behalf of (sets REDSHIFT_MCP_CALLER_ID)")
     parser.add_argument("--model-id", help="Bedrock model or inference profile id (default: the Strands default)")
     parser.add_argument("--model-region", help="AWS region of the model (default: the AWS SDK default)")

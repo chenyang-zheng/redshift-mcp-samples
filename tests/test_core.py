@@ -333,6 +333,26 @@ def test_a_caller_cannot_hide_inside_a_parameter_model():
             on_behalf_of: Caller
 
 
+def test_free_form_sql_and_per_user_tools_never_share_a_server():
+    @tool(toolset="t", free_sql=True)
+    def run_sql(sql: str) -> dict:
+        """Run a statement the model wrote."""
+        return {}
+
+    assert problems([spec_of(run_sql), spec_of(public_figures)]) == []
+    with pytest.raises(ConventionError, match=r"\(run_sql\) cannot be served together .*\(whose_orders\)"):
+        register(MCPServer("x"), [run_sql, whose_orders], toolsets={"t"}, identity=as_alice)
+
+
+def test_a_tool_that_takes_sql_has_to_say_so():
+    @tool(toolset="t")
+    def run_sql(sql: str) -> dict:
+        """Run a statement the model wrote."""
+        return {}
+
+    assert "declare @tool(free_sql=True)" in " | ".join(problems([spec_of(run_sql)]))
+
+
 def admins_only(fn):
     @functools.wraps(fn)
     def refuse(*args, **kwargs):

@@ -6,7 +6,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from redshift_mcp_skeleton import server
-from redshift_mcp_skeleton.core import SetupRequired
+from redshift_mcp_skeleton.core import ConventionError, SetupRequired
 
 
 def tools_of(env):
@@ -19,7 +19,13 @@ def test_only_the_explore_toolset_is_served_by_default():
 
 def test_toolsets_are_chosen_by_the_environment():
     assert sorted(tools_of({"REDSHIFT_MCP_TOOLSETS": "examples"})) == ["region_monthly_trend", "top_customers_by_cost"]
-    assert len(tools_of({"REDSHIFT_MCP_TOOLSETS": " explore, examples ,explore"})) == 5
+    assert len(tools_of({"REDSHIFT_MCP_TOOLSETS": " explore, ,explore"})) == 3
+
+
+@pytest.mark.parametrize("caller", [{}, {"REDSHIFT_MCP_CALLER_ID": "u_east"}], ids=["no caller", "caller"])
+def test_explore_and_the_per_user_examples_cannot_be_combined(caller):
+    with pytest.raises(ConventionError, match="cannot be served together"):
+        server.build({"REDSHIFT_MCP_TOOLSETS": "explore,examples", **caller})
 
 
 def test_an_unknown_toolset_is_a_setup_error():
@@ -27,8 +33,9 @@ def test_an_unknown_toolset_is_a_setup_error():
         server.build({"REDSHIFT_MCP_TOOLSETS": "explore,admin"})
 
 
-def test_every_tool_is_registered_read_only():
-    for tool in tools_of({"REDSHIFT_MCP_TOOLSETS": "explore,examples"}).values():
+@pytest.mark.parametrize("toolset", sorted(server.TOOLSETS))
+def test_every_tool_is_registered_read_only(toolset):
+    for tool in tools_of({"REDSHIFT_MCP_TOOLSETS": toolset}).values():
         hint = getattr(tool.annotations, "read_only_hint", None)
         if hint is None:
             hint = getattr(tool.annotations, "readOnlyHint", None)
@@ -44,8 +51,9 @@ def test_instructions_follow_the_enabled_toolsets():
         assert "not_allowed" in text and "as_of" in text and "Rules of the data" in text
 
 
-def test_the_caller_never_shows_up_in_a_tool_schema():
-    for tool in tools_of({"REDSHIFT_MCP_TOOLSETS": "explore,examples"}).values():
+@pytest.mark.parametrize("toolset", sorted(server.TOOLSETS))
+def test_the_caller_never_shows_up_in_a_tool_schema(toolset):
+    for tool in tools_of({"REDSHIFT_MCP_TOOLSETS": toolset}).values():
         schema = getattr(tool, "input_schema", None) or tool.inputSchema
         assert not {"caller", "user_id"} & set(schema.get("properties", {}))
 

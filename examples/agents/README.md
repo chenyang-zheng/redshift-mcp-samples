@@ -17,7 +17,7 @@
 | `explore`（默认） | 不需要 | `list_tables`、`describe_table`、`query` | 开发、探索，模型可写任意只读 SQL |
 | `examples` | 未设置 | `region_monthly_trend` 可用；`top_customers_by_cost` 可见但调用返回 `not_allowed` | 只提供口径固定、人人相同的数据 |
 | `examples` | 已设置 | 两个都可用，`top_customers_by_cost` 只返回该用户有权看的行 | 按用户取数 |
-| `explore,examples` | 任意 | 全部 5 个 | 仅限本机调试。按用户取数的部署不要启用 `explore` |
+| `explore,examples` | 任意 | 无，服务拒绝启动 | 不允许：模型能写 SQL，就能改写“当前用户” |
 
 ### 工具清单
 
@@ -65,7 +65,7 @@ flowchart LR
 只看能调用什么，不需要连接变量：
 
 ```bash
-uv run python examples/agents/call_tools.py --toolsets explore,examples --list
+uv run python examples/agents/call_tools.py --toolsets examples --list
 ```
 
 跑探索工具集的演示调用：

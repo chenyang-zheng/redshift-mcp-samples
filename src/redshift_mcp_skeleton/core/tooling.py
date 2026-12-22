@@ -52,6 +52,7 @@ class ToolSpec:
     toolset: str
     max_rows: int
     log_args: bool
+    free_sql: bool
     caller_param: str | None  # name of the parameter annotated `Caller`, if any
 
 
@@ -66,6 +67,7 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     log_args: bool = True,
+    free_sql: bool = False,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Declare a function as a tool. It stays an ordinary, directly callable function.
 
@@ -76,6 +78,8 @@ def tool(
     name         tool name shown to the model; defaults to the function name
     description  text shown to the model; defaults to the docstring
     log_args     False keeps argument values out of the audit record
+    free_sql     True when the tool runs SQL the model wrote; such a tool cannot be
+                 served together with tools that take a Caller (see conventions.py)
     """
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -88,6 +92,7 @@ def tool(
             toolset=toolset,
             max_rows=max_rows,
             log_args=log_args,
+            free_sql=free_sql,
             caller_param=callers[0] if callers else None,
         )
         return fn
