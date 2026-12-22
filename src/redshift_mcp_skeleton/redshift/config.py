@@ -12,7 +12,7 @@ sync and nothing account-specific lives in the repository.
     REDSHIFT_MCP_ROLE_ARN     IAM role to assume before every call      (optional, recommended)
     REDSHIFT_MCP_REGION       AWS region    (optional, else the AWS SDK default chain)
     REDSHIFT_MCP_PROFILE      AWS profile   (optional, else the AWS SDK default chain)
-    REDSHIFT_MCP_MAX_ROWS     rows a single call may return, default 1000
+    REDSHIFT_MCP_MAX_ROWS     most rows any statement may fetch, default 1000; a tool can ask for less, not for more
     REDSHIFT_MCP_TIMEOUT      seconds before a statement is cancelled, default 300
     REDSHIFT_MCP_ALLOW_SUPERUSER   set to 1 to serve even when the database
                                    user is a superuser (not recommended)

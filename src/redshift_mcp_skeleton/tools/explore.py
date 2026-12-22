@@ -51,8 +51,8 @@ def query(sql: str, max_rows: int = 200) -> Result:
 
     Runs inside a READ ONLY transaction as a database user that only has
     SELECT on the exposed schemas. Returns columns, rows, and whether the
-    result was truncated at max_rows (hard limit 1000). Aggregate in SQL
-    rather than fetching many rows.
+    result was truncated, at max_rows (hard limit 1000) or because of its
+    size. Aggregate in SQL rather than fetching many rows.
     """
     limit = max(1, min(int(max_rows), HARD_MAX_ROWS))
     return _sql_from_model(lambda: default_api().read_only(sql, max_rows=limit))

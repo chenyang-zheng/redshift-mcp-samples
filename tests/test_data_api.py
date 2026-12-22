@@ -74,6 +74,14 @@ def test_max_rows_truncates_and_stops_paging():
     assert client.names().count("get_statement_result") == 2  # third page never requested
 
 
+@pytest.mark.parametrize("asked, got", [(None, 2), (3, 2), (1, 1)])
+def test_the_configured_ceiling_cannot_be_raised_by_a_call(asked, got):
+    settings = Settings(workgroup="wg", database="db", max_rows=2)
+    client = paged([{"ColumnMetadata": META[:2], "Records": [ROW[:2]] * 5}], total_rows=5)
+    result = DataApi(settings, client=client).read_only("SELECT ...", max_rows=asked)
+    assert result.row_count == got and result.truncated and result.total_rows == 5
+
+
 def test_read_only_wraps_in_read_only_transaction_and_reads_middle_statement():
     client = read_only_batch([("region", "varchar"), ("n", "int8")], [ROW[:2]])
     result = DataApi(SETTINGS, client=client).read_only("SELECT region, n FROM mart.mv_x;")

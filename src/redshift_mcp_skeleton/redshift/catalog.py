@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..core.errors import InvalidInput
 from ..core.result import jsonable
 from .data_api import DataApi
 
 SAMPLE_ROWS = 3
+SAMPLE_CHARS = 200  # of each value: enough to see what a column looks like
 
 _IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_$]*"
 _SCHEMA_NAME = re.compile(rf"^{_IDENTIFIER}$")
@@ -45,6 +47,10 @@ def list_tables(api: DataApi, schema: str | None = None, max_rows: int = 1000) -
     return out
 
 
+def _shorten(value: Any) -> Any:
+    return value[:SAMPLE_CHARS] + "..." if isinstance(value, str) and len(value) > SAMPLE_CHARS else value
+
+
 def describe_table(api: DataApi, name: str) -> dict:
     if not _TABLE_NAME.match(name):
         raise InvalidInput(f"Not a valid table name: {name!r}. Use 'table' or 'schema.table'.")
@@ -54,5 +60,5 @@ def describe_table(api: DataApi, name: str) -> dict:
     return {
         "table": name,
         "columns": [{"name": c, "type": t} for c, t in zip(result.columns, result.column_types)],
-        "sample": jsonable(result.rows),
+        "sample": [[_shorten(value) for value in row] for row in jsonable(result.rows)],
     }

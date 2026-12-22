@@ -109,7 +109,7 @@ flowchart TB
 | `REDSHIFT_MCP_SECRET_ARN` | 否 | 以 Secrets Manager 密钥里的用户名密码登录 |
 | `REDSHIFT_MCP_REGION` | 否 | 区域；不填则用 AWS SDK 默认值 |
 | `REDSHIFT_MCP_PROFILE` | 否 | AWS profile；不填则用 AWS SDK 默认凭证链 |
-| `REDSHIFT_MCP_MAX_ROWS` | 否 | 积木一次最多取回的行数，默认 1000 |
+| `REDSHIFT_MCP_MAX_ROWS` | 否 | 一条语句最多取回的行数，默认 1000。工具只能要得更少，不能更多 |
 | `REDSHIFT_MCP_TIMEOUT` | 否 | 语句超时秒数，超时后取消，默认 300 |
 | `REDSHIFT_MCP_ALLOW_SUPERUSER` | 否 | 设为 `1` 时允许以数据库超级用户身份服务，不推荐 |
 | `REDSHIFT_MCP_TOOLSETS` | 否 | 启用哪些工具集，逗号分隔，默认 `explore` |
@@ -124,7 +124,7 @@ flowchart TB
 | 1 校验参数 | 按类型注解校验，不合格的值到不了数据平台 | 月份必须是 `YYYY-MM`，大区必须是枚举值之一 |
 | 2 注入调用者 | 从服务端的身份来源取得调用者，传给工具函数 | 模型看到的参数表里没有用户标识 |
 | 3 调用工具函数 | 取数，方式自定 | 见“怎么写一个工具” |
-| 4 统一返回形状 | 截到 `max_rows` 并说明是否截断 | 见“返回结果” |
+| 4 统一返回形状 | 按行数和大小截断，并说明是否截断 | 见“返回结果” |
 | 5 错误分类 | 把失败归入五类之一，告诉模型下一步该做什么 | 见“错误分类” |
 | 6 审计记录 | 成功或失败都写一条 | 见“审计记录” |
 
@@ -215,6 +215,17 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 | `total_rows` | 仅在截断时 | 数据源实际产生的行数 |
 | `as_of` | 数据源提供时 | 数据截至什么时候 |
 | `notes` | 数据源提供时 | 指标口径、注意事项 |
+
+一次返回多少，由下面几个上限中最小的决定：
+
+| 上限 | 在哪里设 | 默认 |
+|---|---|---|
+| 一条语句取回的行数 | 环境变量 `REDSHIFT_MCP_MAX_ROWS` | 1000 |
+| 一个工具返回的行数 | `@tool(max_rows=...)`，`query` 还可由模型传 `max_rows` | 200 |
+| 任何工具的行数 | `core/result.py` 的 `HARD_MAX_ROWS` | 1000 |
+| 任何工具的大小 | `core/result.py` 的 `MAX_RESULT_CHARS`，按紧凑 JSON 的字符数计 | 200000 |
+
+超过大小上限时减少行数，标为截断，并在 `notes` 里说明；一行都放不下时返回 `invalid_input`。返回 `dict` 的工具没有行可减，超过大小直接返回 `invalid_input`。表格数据要用 `Result` 返回：带 `rows` 键的 `dict` 会被当作工具缺陷。
 
 ## 错误分类
 
@@ -427,7 +438,7 @@ Serverless 加只读角色的策略示例（这一组合实测过）。尖括号
 ## 已知限制
 
 - 每次工具调用约 1 到 2 秒，首次调用更久。时间主要花在 Data API 的提交和轮询上，而不是 Redshift 执行。
-- 单次最多返回 1000 行。需要更多数据时请在 SQL 里聚合。
+- 单次最多返回 1000 行、约 20 万字符。需要更多数据时请在 SQL 里聚合。
 - 批量请求里的参数绑定需要较新的 AWS SDK。本项目在 boto3 1.45.3 上实测，依赖声明也以此为下限。
 - 语句守卫不接受美元符号引用的文本（`$$...$$`），请用单引号。
 - SQL 模板的占位符不能以守卫禁用的关键字命名，例如 `:start`、`:set`。改用 `:start_date` 这样的名字。

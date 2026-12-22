@@ -64,6 +64,11 @@ def test_describe_table_returns_columns_types_and_sample():
     assert client.batches()[0][1] == "SELECT * FROM mart.mv_region_yearly LIMIT 3"
 
 
+def test_describe_table_shortens_long_sample_values():
+    client = read_only_batch([("doc", "varchar")], [[{"stringValue": "x" * 65_535}]])
+    assert catalog.describe_table(api_with(client), "mart.docs")["sample"] == [["x" * 200 + "..."]]
+
+
 @pytest.mark.parametrize(
     "bad",
     ["mart.mv_x; DROP TABLE y", "mart.mv_x LIMIT 100000", "a.b.c.d", "mart.", ".mv_x", "(SELECT 1)", 'mart."mv x"', ""],

@@ -17,7 +17,7 @@ through the same steps:
     1. arguments are validated against the annotations     (by the MCP SDK)
     2. the caller is resolved and passed in, if the function asks for one
     3. the function runs
-    4. a Result is cut to max_rows and put in the standard envelope
+    4. a Result is cut to the row and size limits and put in the standard envelope
     5. a failure is sorted into a category the model can act on
     6. one audit record is written, success or not
 """
@@ -36,9 +36,7 @@ from mcp.types import ToolAnnotations
 from . import audit
 from .caller import Caller, Identity
 from .errors import InvalidInput, NotAllowed, ToolFailure, Translator, classify
-from .result import Result, envelope, jsonable
-
-HARD_MAX_ROWS = 1000  # no tool may return more rows than this in one call
+from .result import MAX_RESULT_CHARS, Result, envelope, jsonable, size_of
 
 # Every tool of this server only reads, and only from the configured database.
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -74,7 +72,7 @@ def tool(
     Put it on top: other decorators go below @tool, or they would not take effect.
 
     toolset      the group it belongs to; a deployment enables toolsets, not single tools
-    max_rows     most rows one call may return (at most HARD_MAX_ROWS)
+    max_rows     most rows a Result may return in one call (at most HARD_MAX_ROWS)
     name         tool name shown to the model; defaults to the function name
     description  text shown to the model; defaults to the docstring
     log_args     False keeps argument values out of the audit record (not out of error details in the server log)
@@ -116,7 +114,12 @@ def _shape(spec: ToolSpec, value: Any) -> dict:
     if isinstance(value, Result):
         return envelope(value, spec.max_rows)
     if isinstance(value, dict):
-        return jsonable(value)
+        if "rows" in value:
+            raise ToolFailure(f"tool {spec.name} returned a dict with rows, which max_rows does not limit; return a Result")
+        value = jsonable(value)
+        if size_of(value) > MAX_RESULT_CHARS:
+            raise InvalidInput(f"the answer is larger than one result may be ({MAX_RESULT_CHARS} characters); ask for less")
+        return value
     raise ToolFailure(f"tool {spec.name} returned {type(value).__name__}; expected a Result or a dict")
 
 

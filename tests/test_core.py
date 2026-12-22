@@ -21,6 +21,7 @@ from redshift_mcp_skeleton.core import (
 from redshift_mcp_skeleton.core.caller import ENV_CALLER_ID, CallerFromModel
 from redshift_mcp_skeleton.core.conventions import problems
 from redshift_mcp_skeleton.core.params import Month, TopN
+from redshift_mcp_skeleton.core.result import MAX_RESULT_CHARS, size_of
 from redshift_mcp_skeleton.core.tooling import bind, spec_of
 
 ALICE = Caller("alice")
@@ -154,6 +155,45 @@ def test_a_dict_passes_through_json_safe():
         return {"amount": Decimal("2"), "raw": b"\x01\xff"}
 
     assert bound(facts)() == {"amount": 2, "raw": "01ff"}
+
+
+def test_a_result_that_is_too_large_loses_rows_and_says_so():
+    @tool(toolset="t")
+    def long_texts() -> Result:
+        """200 rows of the longest text Redshift returns."""
+        return Result(columns=["t"], rows=[["x" * 65_535] for _ in range(200)], total_rows=200, notes=["raw text"])
+
+    out = bound(long_texts)()
+    assert (out["row_count"], out["truncated"], out["total_rows"]) == (3, True, 200)
+    assert out["notes"][0] == "raw text" and "Cut to 3 rows because of the size limit" in out["notes"][1]
+    assert size_of(out) < MAX_RESULT_CHARS + 500
+
+
+def test_one_row_that_does_not_fit_is_refused():
+    @tool(toolset="t")
+    def huge_row() -> Result:
+        """One row larger than a result may be."""
+        return Result(columns=["t"], rows=[["x" * MAX_RESULT_CHARS]], total_rows=1)
+
+    with pytest.raises(ToolError, match="^invalid_input: a single row is larger"):
+        bound(huge_row)()
+
+
+def test_a_dict_cannot_get_around_the_limits():
+    @tool(toolset="t", max_rows=5)
+    def rows_in_a_dict() -> dict:
+        """A table that is not a Result."""
+        return {"rows": [[i] for i in range(5000)]}
+
+    @tool(toolset="t")
+    def huge_dict() -> dict:
+        """A large answer under another name."""
+        return {"items": ["x" * 1000] * 201}
+
+    with pytest.raises(ToolError, match="^internal: "):
+        bound(rows_in_a_dict)()
+    with pytest.raises(ToolError, match="^invalid_input: the answer is larger"):
+        bound(huge_dict)()
 
 
 # ---- failure categories -----------------------------------------------------

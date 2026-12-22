@@ -13,7 +13,8 @@ from typing import Any, Iterable
 from pydantic import TypeAdapter
 
 from .caller import Caller, CallerFromModel
-from .tooling import HARD_MAX_ROWS, ToolSpec
+from .result import HARD_MAX_ROWS
+from .tooling import ToolSpec
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
 MIN_DESCRIPTION_CHARS = 20

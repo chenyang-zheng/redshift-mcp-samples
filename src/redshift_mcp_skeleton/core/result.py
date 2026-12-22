@@ -11,14 +11,24 @@ so a model learns the shape once:
 
 `as_of` and `notes` come from the data source. The framework only gives
 them a fixed place.
+
+A result is limited twice: in rows (the tool's max_rows) and in size
+(MAX_RESULT_CHARS), because a few rows of long text can be as large as
+thousands of short ones.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
+
+from .errors import InvalidInput
+
+HARD_MAX_ROWS = 1000  # no tool may return more rows than this in one call
+MAX_RESULT_CHARS = 200_000  # nor more than this many characters, measured as compact JSON
 
 
 @dataclass
@@ -59,13 +69,32 @@ def jsonable(value: Any) -> Any:
     return value
 
 
+def size_of(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _fitting(rows: list, budget: int) -> list:
+    """The leading rows that fit into the budget."""
+    for i, row in enumerate(rows):
+        budget -= size_of(row) + 2  # the ", " between rows
+        if budget < 0:
+            return rows[:i]
+    return rows
+
+
 def envelope(result: Result, max_rows: int) -> dict:
-    """The result as the model sees it, cut to max_rows."""
-    rows = result.rows[:max_rows]
+    """The result as the model sees it, cut to max_rows and to MAX_RESULT_CHARS."""
+    asked = jsonable(result.rows[:max_rows])
+    rows = _fitting(asked, MAX_RESULT_CHARS - size_of([result.columns, result.notes]))
+    if asked and not rows:
+        raise InvalidInput(f"a single row is larger than one result may be ({MAX_RESULT_CHARS} characters); ask for less")
+    notes = list(result.notes)
+    if len(rows) < len(asked):
+        notes.append(f"Cut to {len(rows)} rows because of the size limit; ask for fewer or shorter columns to see more.")
     total = max(result.total_rows, len(result.rows))
     out: dict[str, Any] = {
         "columns": list(result.columns),
-        "rows": jsonable(rows),
+        "rows": rows,
         "row_count": len(rows),
         "truncated": total > len(rows),
     }
@@ -73,6 +102,6 @@ def envelope(result: Result, max_rows: int) -> dict:
         out["total_rows"] = total
     if result.as_of is not None:
         out["as_of"] = jsonable(result.as_of)
-    if result.notes:
-        out["notes"] = list(result.notes)
+    if notes:
+        out["notes"] = notes
     return out

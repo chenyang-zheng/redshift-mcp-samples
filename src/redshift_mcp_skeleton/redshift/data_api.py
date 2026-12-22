@@ -156,8 +156,9 @@ class DataApi:
             delay = min(delay * 1.4, 1.0)
 
     def fetch(self, statement_id: str, max_rows: int | None = None) -> tuple[list[str], list[str], list[list[Any]]]:
-        """Page through GetStatementResult, stopping once max_rows are collected."""
-        limit = self.settings.max_rows if max_rows is None else max_rows
+        """Page through GetStatementResult, stopping at max_rows or at the ceiling of the settings."""
+        ceiling = self.settings.max_rows
+        limit = ceiling if max_rows is None else min(max_rows, ceiling)
         columns: list[str] = []
         types: list[str] = []
         rows: list[list[Any]] = []

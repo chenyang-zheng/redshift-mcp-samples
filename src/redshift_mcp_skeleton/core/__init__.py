@@ -6,8 +6,8 @@ the call sequence, and the `redshift` package for data-access building blocks.
 
 from .caller import Caller, Identity, env_identity
 from .errors import InvalidInput, NotAllowed, SetupRequired, ToolFailure, TryAgainLater
-from .result import Result
-from .tooling import HARD_MAX_ROWS, ConventionError, register, tool
+from .result import HARD_MAX_ROWS, Result
+from .tooling import ConventionError, register, tool
 
 __all__ = [
     "Caller",
