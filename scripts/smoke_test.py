@@ -22,7 +22,7 @@ from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = "redshift-mcp-skeleton"
-EXPLORE_TOOLS = {"list_tables", "describe_table", "query"}
+EXPLORE_TOOLS = {"list_tables", "describe_table", "query", "fetch_page"}
 EXAMPLE_TOOLS = {"region_monthly_trend", "top_customers_by_cost"}
 
 
@@ -62,7 +62,7 @@ def check(condition: bool, label: str) -> None:
 @asynccontextmanager
 async def serve(toolsets: str, caller_id: str | None = None):
     """A server process configured like an MCP host would configure it, and a session with it."""
-    env = dict(os.environ, REDSHIFT_MCP_TOOLSETS=toolsets)
+    env = dict(os.environ, REDSHIFT_MCP_TOOLSETS=toolsets, REDSHIFT_MCP_MAX_ROWS="2500")
     env.pop("REDSHIFT_MCP_CALLER_ID", None)
     if caller_id:
         env["REDSHIFT_MCP_CALLER_ID"] = caller_id
@@ -93,6 +93,20 @@ async def explore() -> None:
         res = await session.call_tool("query", {"sql": "SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3", "max_rows": 2})
         q = data(res)
         check(q["row_count"] == 2 and q["truncated"] and q["total_rows"] == 3, "max_rows truncates and says so (2 of 3)")
+
+        res = await session.call_tool("query", {
+            "sql": "SELECT row_number() OVER (ORDER BY a.oid, b.oid) AS n FROM pg_class a, pg_class b ORDER BY 1 LIMIT 3000",
+            "max_rows": 3000,
+        })
+        numbers = []
+        while True:
+            check(not is_error(res), "page arrives" + ("" if not is_error(res) else f": {text(res)}"))
+            q = data(res)
+            numbers += [row[0] for row in q["rows"]]
+            if "next_cursor" not in q:
+                break
+            res = await session.call_tool("fetch_page", {"cursor": q["next_cursor"]})
+        check(numbers == list(range(1, 2501)) and q["truncated"], "paging delivers rows 1..2500 once each and stops at the server's limit")
 
         res = await session.call_tool("list_tables", {})
         check(not is_error(res), "list_tables succeeds" + ("" if not is_error(res) else f": {text(res)}"))

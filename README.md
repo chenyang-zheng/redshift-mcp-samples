@@ -36,6 +36,7 @@ flowchart TB
 | `src/redshift_mcp_skeleton/core/tooling.py` | `@tool` 装饰器和每次调用的固定步骤 |
 | `src/redshift_mcp_skeleton/core/caller.py` | 调用者对象 `Caller` 和本机模式的身份来源 |
 | `src/redshift_mcp_skeleton/core/result.py` | 返回结果 `Result` 和统一的返回形状 |
+| `src/redshift_mcp_skeleton/core/paging.py` | 大结果逐页返回：游标和它的归属检查 |
 | `src/redshift_mcp_skeleton/core/errors.py` | 五类错误 |
 | `src/redshift_mcp_skeleton/core/audit.py` | 审计记录 |
 | `src/redshift_mcp_skeleton/core/conventions.py` | 约定检查，启动时和单元测试里都会跑 |
@@ -109,7 +110,7 @@ flowchart TB
 | `REDSHIFT_MCP_SECRET_ARN` | 否 | 以 Secrets Manager 密钥里的用户名密码登录 |
 | `REDSHIFT_MCP_REGION` | 否 | 区域；不填则用 AWS SDK 默认值 |
 | `REDSHIFT_MCP_PROFILE` | 否 | AWS profile；不填则用 AWS SDK 默认凭证链 |
-| `REDSHIFT_MCP_MAX_ROWS` | 否 | 一条语句最多取回的行数，默认 1000。工具只能要得更少，不能更多 |
+| `REDSHIFT_MCP_MAX_ROWS` | 否 | 一条语句所有页加起来最多取回的行数，默认 1000，即不分页。工具只能要得更少，不能更多 |
 | `REDSHIFT_MCP_TIMEOUT` | 否 | 语句超时秒数，超时后取消，默认 300 |
 | `REDSHIFT_MCP_ALLOW_SUPERUSER` | 否 | 设为 `1` 时允许以数据库超级用户身份服务，不推荐 |
 | `REDSHIFT_MCP_TOOLSETS` | 否 | 启用哪些工具集，逗号分隔，默认 `explore` |
@@ -153,7 +154,7 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 |---|---|---|
 | 名称和描述 | 函数名和文档字符串 | 模型据此决定是否调用这个工具 |
 | 参数 | 类型注解 | 生成模型看到的参数表，并在调用前校验 |
-| 行数上限、所属工具集、审计方式、是否接收 SQL | `@tool(...)` 的参数 | `max_rows`、`toolset`、`log_args`、`free_sql` |
+| 行数上限、所属工具集、审计方式、是否接收 SQL、是否分页 | `@tool(...)` 的参数 | `max_rows`、`toolset`、`log_args`、`free_sql`、`paged` |
 
 函数返回 `Result`（表格数据）或 `dict`（非表格数据）。被 `@tool` 装饰后它仍是普通函数，可以直接调用和测试。
 
@@ -211,21 +212,59 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 
 | 字段 | 何时出现 | 含义 |
 |---|---|---|
-| `columns`、`rows`、`row_count`、`truncated` | 总是 | 列名、行、返回的行数、是否被截断 |
+| `columns`、`rows`、`row_count`、`truncated` | 总是 | 列名、行、本页行数、本页之后是否还有数据 |
 | `total_rows` | 仅在截断时 | 数据源实际产生的行数 |
+| `next_cursor` | 还有下一页时 | 交给 `fetch_page` 取下一页，见“分页” |
 | `as_of` | 数据源提供时 | 数据截至什么时候 |
 | `notes` | 数据源提供时 | 指标口径、注意事项 |
 
-一次返回多少，由下面几个上限中最小的决定：
+返回多少，由下面几个上限中最小的决定。`query` 的 `max_rows` 参数也算一个，它管所有页合计：
 
 | 上限 | 在哪里设 | 默认 |
 |---|---|---|
-| 一条语句取回的行数 | 环境变量 `REDSHIFT_MCP_MAX_ROWS` | 1000 |
-| 一个工具返回的行数 | `@tool(max_rows=...)`，`query` 还可由模型传 `max_rows` | 200 |
-| 任何工具的行数 | `core/result.py` 的 `HARD_MAX_ROWS` | 1000 |
-| 任何工具的大小 | `core/result.py` 的 `MAX_RESULT_CHARS`，按紧凑 JSON 的字符数计 | 200000 |
+| 一条语句取回的行数，所有页合计 | 环境变量 `REDSHIFT_MCP_MAX_ROWS` | 1000 |
+| 一个工具一次返回的行数 | `@tool(max_rows=...)` | 200 |
+| 任何工具一次返回的行数 | `core/result.py` 的 `HARD_MAX_ROWS` | 1000 |
+| 任何工具一次返回的大小 | `core/result.py` 的 `MAX_RESULT_CHARS`，按紧凑 JSON 的字符数计 | 200000 |
 
 超过大小上限时减少行数，标为截断，并在 `notes` 里说明；一行都放不下时返回 `invalid_input`。返回 `dict` 的工具没有行可减，超过大小直接返回 `invalid_input`。表格数据要用 `Result` 返回：带 `rows` 键的 `dict` 会被当作工具缺陷。
+
+### 分页：程序逐页取大结果
+
+声明了 `@tool(paged=True)` 的工具，一页放不下时会带上 `next_cursor`。把它交给 `fetch_page` 就得到下一页，直到某一页没有 `next_cursor`。`query` 已开启；只要启用的工具里有一个分页，`fetch_page` 就会自动出现。
+
+运维决定总量，例如允许取 1 万行：
+
+```bash
+export REDSHIFT_MCP_MAX_ROWS=10000
+```
+
+程序里的写法（`session` 是 MCP 客户端会话）：
+
+```python
+import json
+
+async def all_rows(session, sql, max_rows=10_000):
+    result = await session.call_tool("query", {"sql": sql, "max_rows": max_rows})
+    while True:
+        text = result.content[0].text
+        if result.is_error:
+            raise RuntimeError(text)
+        page = json.loads(text)
+        for row in page["rows"]:
+            yield row
+        if "next_cursor" not in page:
+            return  # page["truncated"] 为 true 表示到了上限，后面还有数据
+        result = await session.call_tool("fetch_page", {"cursor": page["next_cursor"]})
+```
+
+- SQL 只执行一次，各页来自同一份结果，不会重复或遗漏。
+- 游标是随机值，只对拿到它的调用者有效。换人使用、过期、编造，得到的都是同一句 `invalid_input`。
+- 游标 15 分钟内可重复使用，所以某一页失败后可以原样重试。权限在这期间被收回时，已经查出的结果仍能取完。
+- 游标存在服务进程里，重启后失效，最多同时保留 100 个。多实例部署时，后续请求要回到同一个实例。
+- 分页是给程序用的。模型翻页会把每一页都留在上下文里，要回答问题应在 SQL 里汇总。
+
+自己的数据源也能分页：一次拿全就把所有行放进 `Result`；想边取边读，就给 `Result.more` 一个函数，返回后面的行。
 
 ## 错误分类
 
@@ -284,7 +323,8 @@ export REDSHIFT_MCP_TOOLSETS=examples
 |---|---|---|---|
 | `list_tables` | `schema`（可选） | schema、表名、类型（TABLE / VIEW） | 只列出当前数据库用户有 SELECT 权限的对象。物化视图显示为 VIEW，外部表不在其中 |
 | `describe_table` | `name`，如 `mart.mv_service_monthly` | 列名、类型、3 行样例 | 名字只接受 `表` 或 `schema.表` 的形式 |
-| `query` | `sql`，`max_rows`（默认 200，上限 1000） | 统一的表格形状 | 只接受单条 SELECT / WITH / SHOW / EXPLAIN |
+| `query` | `sql`，`max_rows`（默认 200，超过 1000 时分页） | 统一的表格形状 | 只接受单条 SELECT / WITH / SHOW / EXPLAIN |
+| `fetch_page` | `cursor` | 同 `query` | 取下一页。由框架提供，不属于某个工具集 |
 
 所有工具都带只读标注（`read_only_hint`），客户端可据此决定是否免确认。
 
@@ -439,7 +479,7 @@ Serverless 加只读角色的策略示例（这一组合实测过）。尖括号
 ## 已知限制
 
 - 每次工具调用约 1 到 2 秒，首次调用更久。时间主要花在 Data API 的提交和轮询上，而不是 Redshift 执行。
-- 单次最多返回 1000 行、约 20 万字符。需要更多数据时请在 SQL 里聚合。
+- 单次最多返回 1000 行、约 20 万字符，更多的行要分页取。几十万行以上的导出不适合走这里。
 - 批量请求里的参数绑定需要较新的 AWS SDK。本项目在 boto3 1.45.3 上实测，依赖声明也以此为下限。
 - 语句守卫不接受美元符号引用的文本（`$$...$$`），请用单引号。
 - SQL 模板的占位符不能以守卫禁用的关键字命名，例如 `:start`、`:set`。改用 `:start_date` 这样的名字。

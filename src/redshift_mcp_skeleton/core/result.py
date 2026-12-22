@@ -8,6 +8,7 @@ so a model learns the shape once:
     total_rows                               only when truncated
     as_of                                    when the data source says how current the data is
     notes                                    when there is something to know about the figures
+    next_cursor                              when there is another page (see paging.py)
 
 `as_of` and `notes` come from the data source. The framework only gives
 them a fixed place.
@@ -23,7 +24,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
 from .errors import InvalidInput
 
@@ -39,6 +40,7 @@ class Result:
     as_of: str | date | datetime | None = None  # how current the data is
     notes: list[str] = field(default_factory=list)  # definitions, caveats
     source_ref: str | None = None  # the data source's id of the request; audited, not shown to the model
+    more: Callable[[], "Result"] | None = None  # reads the rows after these; calling it again reads the same ones
 
     @property
     def row_count(self) -> int:
@@ -83,21 +85,25 @@ def _fitting(rows: list, budget: int) -> list:
     return rows
 
 
-def envelope(result: Result, max_rows: int) -> dict:
-    """The result as the model sees it, cut to max_rows and to MAX_RESULT_CHARS."""
+def envelope(result: Result, max_rows: int, *, seen: int = 0, paged: bool = False) -> dict:
+    """The result as the model sees it, cut to max_rows and to MAX_RESULT_CHARS.
+
+    seen   rows of the same result that earlier pages carried
+    paged  the rows cut off here come with the next page
+    """
     asked = jsonable(result.rows[:max_rows])
     rows = _fitting(asked, MAX_RESULT_CHARS - size_of([result.columns, result.notes]))
     if asked and not rows:
         raise InvalidInput(f"a single row is larger than one result may be ({MAX_RESULT_CHARS} characters); ask for less")
     notes = list(result.notes)
-    if len(rows) < len(asked):
+    if len(rows) < len(asked) and not paged:
         notes.append(f"Cut to {len(rows)} rows because of the size limit; ask for fewer or shorter columns to see more.")
-    total = max(result.total_rows, len(result.rows))
+    total = max(result.total_rows, seen + len(result.rows))
     out: dict[str, Any] = {
         "columns": list(result.columns),
         "rows": rows,
         "row_count": len(rows),
-        "truncated": total > len(rows),
+        "truncated": total > seen + len(rows),
     }
     if out["truncated"]:
         out["total_rows"] = total

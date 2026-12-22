@@ -14,7 +14,7 @@
 
 | `REDSHIFT_MCP_TOOLSETS` | `REDSHIFT_MCP_CALLER_ID` | 模型能调用的工具 | 适用 |
 |---|---|---|---|
-| `explore`（默认） | 不需要 | `list_tables`、`describe_table`、`query` | 开发、探索，模型可写任意只读 SQL |
+| `explore`（默认） | 不需要 | `list_tables`、`describe_table`、`query`、`fetch_page` | 开发、探索，模型可写任意只读 SQL |
 | `examples` | 未设置 | `region_monthly_trend` 可用；`top_customers_by_cost` 可见但调用返回 `not_allowed` | 只提供口径固定、人人相同的数据 |
 | `examples` | 已设置 | 两个都可用，`top_customers_by_cost` 只返回该用户有权看的行 | 按用户取数 |
 | `explore,examples` | 任意 | 无，服务拒绝启动 | 不允许：模型能写 SQL，就能改写“当前用户” |
@@ -25,7 +25,8 @@
 |---|---|---|---|---|
 | `list_tables` | explore | `schema`，可选 | `tables`：schema、表名、类型 | “有哪些表可以查？” |
 | `describe_table` | explore | `name`，如 `mart.mv_service_monthly` | 列名、类型、3 行样例 | “这张表有哪些字段？” |
-| `query` | explore | `sql`；`max_rows` 默认 200，上限 1000 | 统一表格形状 | 任何需要自己写 SQL 的问题 |
+| `query` | explore | `sql`；`max_rows` 默认 200，超过 1000 时分页 | 统一表格形状 | 任何需要自己写 SQL 的问题 |
+| `fetch_page` | explore | `cursor` | 同 `query` | 程序要取全部行时，用上一页的 `next_cursor` 取下一页 |
 | `region_monthly_trend` | examples | `region` 七个大区之一；`start_month`、`end_month` 格式 `YYYY-MM` | 每月一行：工单量、费用、SLA 达成率，带 `as_of` 和 `notes` | “华东上半年每个月的工单量和 SLA 达成率？” |
 | `top_customers_by_cost` | examples | `top_n` 1 到 100，默认 10 | 按费用排名的客户，客户名已脱敏，带 `notes` | “服务费用最高的 5 家客户是谁？” |
 

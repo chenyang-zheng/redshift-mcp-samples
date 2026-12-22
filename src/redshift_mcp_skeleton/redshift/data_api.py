@@ -17,13 +17,14 @@ import re
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import partial
 from typing import Any, Mapping
 
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from ..core.errors import SetupRequired, ToolFailure, TryAgainLater
-from ..core.result import Result
+from ..core.result import HARD_MAX_ROWS, Result
 from . import guard
 from .config import ConfigError, Settings
 
@@ -150,30 +151,31 @@ class DataApi:
             time.sleep(delay)
             delay = min(delay * 1.4, 1.0)
 
-    def fetch(self, statement_id: str, max_rows: int | None = None) -> tuple[list[str], list[str], list[list[Any]]]:
-        """Page through GetStatementResult, stopping at max_rows or at the ceiling of the settings."""
-        ceiling = self.settings.max_rows
-        limit = ceiling if max_rows is None else min(max_rows, ceiling)
-        columns: list[str] = []
-        types: list[str] = []
-        rows: list[list[Any]] = []
-        token: str | None = None
+    def fetch(self, statement_id: str, limit: int, token: str | None = None, types: list[str] | None = None) -> QueryResult:
+        """Up to `limit` rows of a finished statement, starting at `token`.
+
+        At most about HARD_MAX_ROWS are read now; `more` of the result reads
+        on from there. The Data API keeps a result for 24 hours.
+        """
+        result = QueryResult(source_ref=statement_id, column_types=types or [])
         while True:
             kwargs = {"Id": statement_id}
             if token:
                 kwargs["NextToken"] = token
             page = self.client.get_statement_result(**kwargs)
-            if not columns:
+            if not result.column_types:
                 meta = page.get("ColumnMetadata", [])
-                columns = [c.get("label") or c.get("name", "") for c in meta]
-                types = [c.get("typeName", "") for c in meta]
-            for record in page.get("Records", []):
-                if len(rows) >= limit:
-                    return columns, types, rows
-                rows.append([_convert(cell, t) for cell, t in zip(record, types)])
+                result.columns = [c.get("label") or c.get("name", "") for c in meta]
+                result.column_types = [c.get("typeName", "") for c in meta]
+            for record in page.get("Records", [])[: limit - len(result.rows)]:
+                result.rows.append([_convert(cell, t) for cell, t in zip(record, result.column_types)])
             token = page.get("NextToken")
-            if not token:
-                return columns, types, rows
+            left = limit - len(result.rows)
+            if not token or left <= 0:
+                return result
+            if len(result.rows) >= HARD_MAX_ROWS:
+                result.more = partial(self.fetch, statement_id, left, token, result.column_types)
+                return result
 
     # ---- high level --------------------------------------------------------
 
@@ -194,6 +196,8 @@ class DataApi:
         misjudged cannot persist anything. Use it for SQL from an untrusted
         author (a person or an LLM) and for SQL templates alike.
 
+        max_rows      most rows to hand out in all, never above REDSHIFT_MCP_MAX_ROWS.
+                      The result holds the first ones; `more` reads the rest.
         params        values for `:name` placeholders, bound on the server.
         session_vars  session context variables to set before the statement,
                       e.g. {"app.user_id": caller.user_id}. A row-level
@@ -248,13 +252,11 @@ class DataApi:
         )
 
     def _result(self, statement_id: str, desc: dict, max_rows: int | None) -> QueryResult:
-        result = QueryResult(
-            source_ref=statement_id,
-            total_rows=max(int(desc.get("ResultRows", 0)), 0),
-        )
-        if desc.get("HasResultSet"):
-            result.columns, result.column_types, result.rows = self.fetch(statement_id, max_rows)
-            result.total_rows = max(result.total_rows, len(result.rows))
+        if not desc.get("HasResultSet"):
+            return QueryResult(source_ref=statement_id)
+        ceiling = self.settings.max_rows
+        result = self.fetch(statement_id, ceiling if max_rows is None else min(max_rows, ceiling))
+        result.total_rows = max(int(desc.get("ResultRows", 0)), len(result.rows))
         return result
 
 

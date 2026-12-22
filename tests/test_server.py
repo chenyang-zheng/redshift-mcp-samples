@@ -14,12 +14,12 @@ def tools_of(env):
 
 
 def test_only_the_explore_toolset_is_served_by_default():
-    assert sorted(tools_of({})) == ["describe_table", "list_tables", "query"]
+    assert sorted(tools_of({})) == ["describe_table", "fetch_page", "list_tables", "query"]
 
 
 def test_toolsets_are_chosen_by_the_environment():
     assert sorted(tools_of({"REDSHIFT_MCP_TOOLSETS": "examples"})) == ["region_monthly_trend", "top_customers_by_cost"]
-    assert len(tools_of({"REDSHIFT_MCP_TOOLSETS": " explore, ,explore"})) == 3
+    assert len(tools_of({"REDSHIFT_MCP_TOOLSETS": " explore, ,explore"})) == 4
 
 
 @pytest.mark.parametrize("caller", [{}, {"REDSHIFT_MCP_CALLER_ID": "u_east"}], ids=["no caller", "caller"])

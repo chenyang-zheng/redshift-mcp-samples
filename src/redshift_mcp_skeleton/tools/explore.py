@@ -45,17 +45,17 @@ def describe_table(name: str) -> dict:
     return _sql_from_model(lambda: catalog.describe_table(default_api(), name))
 
 
-@tool(toolset="explore", max_rows=HARD_MAX_ROWS, free_sql=True)
+@tool(toolset="explore", max_rows=HARD_MAX_ROWS, free_sql=True, paged=True)
 def query(sql: str, max_rows: int = 200) -> Result:
     """Run ONE read-only SQL statement (SELECT / WITH / SHOW / EXPLAIN).
 
     Runs inside a READ ONLY transaction as a database user that only has
     SELECT on the exposed schemas. Returns columns, rows, and whether the
-    result was truncated, at max_rows (hard limit 1000) or because of its
-    size. Aggregate in SQL rather than fetching many rows.
+    result was truncated. One call returns at most 1000 rows; if max_rows asks
+    for more, next_cursor leads to the next page, up to a limit the server
+    sets. Aggregate in SQL rather than fetching many rows.
     """
-    limit = max(1, min(int(max_rows), HARD_MAX_ROWS))
-    return _sql_from_model(lambda: default_api().read_only(sql, max_rows=limit))
+    return _sql_from_model(lambda: default_api().read_only(sql, max_rows=max(1, max_rows)))
 
 
 TOOLS = [list_tables, describe_table, query]
