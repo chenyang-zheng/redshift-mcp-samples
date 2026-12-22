@@ -178,11 +178,6 @@ def scan(sql: str) -> list[Statement]:
     return out
 
 
-def split_statements(sql: str) -> list[str]:
-    """Statements of a trusted SQL file, in order (used by setup, not by consumers)."""
-    return [s.text for s in scan(sql)]
-
-
 def check_read_only(sql: str) -> str:
     """Return the single read-only statement in `sql`, or raise GuardError."""
     if not sql or not sql.strip():
@@ -212,14 +207,3 @@ def check_read_only(sql: str) -> str:
         raise GuardError(f"Function not allowed in a read-only query: {', '.join(funcs)}")
 
     return stmt.text
-
-
-def referenced_relations(sql: str) -> list[str]:
-    """Lower-cased relation names after FROM / JOIN (best effort, for freshness hints)."""
-    names: list[str] = []
-    for stmt in scan(sql):
-        for m in re.finditer(r"\b(?:FROM|JOIN)\s+([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?)", stmt.skeleton, re.IGNORECASE):
-            name = m.group(1).lower()
-            if name not in names:
-                names.append(name)
-    return names

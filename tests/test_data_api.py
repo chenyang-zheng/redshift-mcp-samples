@@ -18,13 +18,20 @@ META = [{"name": "region", "typeName": "varchar"}, {"name": "n", "typeName": "in
 ROW = [{"stringValue": "华东"}, {"longValue": 7}, {"stringValue": "12.50"}, {"booleanValue": True}, {"doubleValue": 0.5}, {"isNull": True}]
 
 
-def test_execute_converts_types():
-    client = FakeClient(pages=[{"ColumnMetadata": META, "Records": [ROW]}], total_rows=1)
-    result = DataApi(SETTINGS, client=client).execute("SELECT ...")
+def paged(pages, total_rows):
+    """A successful read-only batch whose result comes in several pages."""
+    client = read_only_batch([], [], total_rows=total_rows)
+    client.pages = pages
+    return client
+
+
+def test_values_are_converted_by_type():
+    client = paged([{"ColumnMetadata": META, "Records": [ROW]}], total_rows=1)
+    result = DataApi(SETTINGS, client=client).read_only("SELECT ...")
     assert result.columns == ["region", "n", "amt", "ok", "ratio", "nothing"]
     assert result.rows == [["华东", 7, Decimal("12.50"), True, 0.5, None]]
     assert result.records()[0]["amt"] == Decimal("12.50")
-    assert (result.total_rows, result.truncated, result.duration_ms) == (1, False, 2)
+    assert (result.total_rows, result.truncated) == (1, False)
 
 
 @pytest.mark.parametrize(
@@ -38,22 +45,11 @@ def test_execute_converts_types():
          {"ClusterIdentifier": "cl", "Database": "db", "SecretArn": "arn:secret"}),
     ],
 )
-def test_connection_arguments_reach_both_statement_calls(settings, expected):
+def test_connection_arguments_reach_the_call(settings, expected):
     client = FakeClient()
-    api = DataApi(settings, client=client)
-    api.submit("SELECT 1")
-    api.submit_batch(["SELECT 1"])
+    DataApi(settings, client=client).submit_batch(["SELECT 1"])
     connection_keys = {"WorkgroupName", "ClusterIdentifier", "Database", "DbUser", "SecretArn"}
-    for _, kw in client.calls:
-        assert {k: v for k, v in kw.items() if k in connection_keys} == expected
-
-
-def test_parameters_are_bound_as_strings():
-    client = FakeClient()
-    DataApi(SETTINGS, client=client).execute("SELECT :a, :b", {"a": 1, "b": "x'; DROP TABLE t; --"})
-    kw = client.calls[0][1]
-    assert kw["Sql"] == "SELECT :a, :b"  # the value never enters the SQL text
-    assert kw["Parameters"] == [{"name": "a", "value": "1"}, {"name": "b", "value": "x'; DROP TABLE t; --"}]
+    assert {k: v for k, v in client.calls[0][1].items() if k in connection_keys} == expected
 
 
 def test_fetch_follows_next_token():
@@ -61,7 +57,7 @@ def test_fetch_follows_next_token():
         {"ColumnMetadata": META[:2], "Records": [ROW[:2], ROW[:2]], "NextToken": "1"},
         {"Records": [ROW[:2]]},
     ]
-    result = DataApi(SETTINGS, client=FakeClient(pages=pages, total_rows=3)).execute("SELECT ...")
+    result = DataApi(SETTINGS, client=paged(pages, total_rows=3)).read_only("SELECT ...")
     assert result.row_count == 3 and not result.truncated
 
 
@@ -71,8 +67,8 @@ def test_max_rows_truncates_and_stops_paging():
         {"Records": [ROW[:2], ROW[:2]], "NextToken": "2"},
         {"Records": [ROW[:2]]},
     ]
-    client = FakeClient(pages=pages, total_rows=5)
-    result = DataApi(SETTINGS, client=client).execute("SELECT ...", max_rows=3)
+    client = paged(pages, total_rows=5)
+    result = DataApi(SETTINGS, client=client).read_only("SELECT ...", max_rows=3)
     assert result.row_count == 3 and result.truncated and result.total_rows == 5
     assert client.names().count("get_statement_result") == 2  # third page never requested
 
@@ -95,7 +91,7 @@ def test_read_only_rejects_before_any_call():
 def test_failed_statement_reports_sql_error():
     client = FakeClient(describe=[{"Status": "FAILED", "Error": "ERROR: relation \"x\" does not exist"}])
     with pytest.raises(QueryError, match="does not exist"):
-        DataApi(SETTINGS, client=client).execute("SELECT * FROM x")
+        DataApi(SETTINGS, client=client).read_only("SELECT * FROM x")
 
 
 def test_failed_batch_reports_the_failing_substatement():
@@ -158,9 +154,10 @@ def test_error_categories():
 
 def test_read_only_binds_parameters_in_the_same_batch():
     client = read_only_batch([("n", "int8")], [[{"longValue": 1}]])
-    DataApi(SETTINGS, client=client).read_only("SELECT :a AS n", {"a": "x'; DROP TABLE t; --"})
-    assert client.batches() == [["BEGIN READ ONLY", "SELECT :a AS n", "ROLLBACK"]]
-    assert client.batch_parameters() == [{"a": "x'; DROP TABLE t; --"}]
+    DataApi(SETTINGS, client=client).read_only("SELECT :a AS n, :b", {"a": "x'; DROP TABLE t; --", "b": 1})
+    # The value never enters the SQL text; numbers travel as strings.
+    assert client.batches() == [["BEGIN READ ONLY", "SELECT :a AS n, :b", "ROLLBACK"]]
+    assert client.batch_parameters() == [{"a": "x'; DROP TABLE t; --", "b": "1"}]
 
 
 def test_session_variables_are_set_before_the_statement_and_bound():
@@ -196,14 +193,6 @@ def test_session_variable_parameter_names_are_reserved():
             "SELECT :session_var_0", {"session_var_0": "x"}, session_vars={"app.user_id": "u1"}
         )
     assert client.calls == []
-
-
-def test_truncated_follows_total_rows():
-    pages = [{"ColumnMetadata": META[:2], "Records": [ROW[:2]]}]
-    result = DataApi(SETTINGS, client=FakeClient(pages=pages, total_rows=1)).execute("SELECT ...")
-    assert not result.truncated
-    result.total_rows = 5
-    assert result.truncated
 
 
 def test_aws_errors_are_sorted_into_categories():

@@ -278,7 +278,6 @@ export REDSHIFT_MCP_TOOLSETS=examples
 | 积木 | 位置 | 作用 |
 |---|---|---|
 | `DataApi.read_only(sql, params, session_vars=...)` | `redshift/data_api.py` | 过守卫，在只读事务里执行，绑定参数，可先写会话变量。模板和模型写的 SQL 都用它 |
-| `DataApi.execute(sql, params)` | 同上 | 原样执行一条可信语句。它不阻止写入，不要把模型写的 SQL 传给它 |
 | `SqlTemplates` | `redshift/templates.py` | 从 `.sql` 文件加载模板，加载时检查它是单条只读语句，并列出占位符 |
 | `catalog` | `redshift/catalog.py` | 列出可读对象、查看列和样例 |
 | `guard` | `redshift/guard.py` | 只读语句检查，可单独使用 |

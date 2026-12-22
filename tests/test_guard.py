@@ -1,6 +1,6 @@
 import pytest
 
-from redshift_mcp_skeleton.redshift.guard import GuardError, check_read_only, referenced_relations, scan, split_statements
+from redshift_mcp_skeleton.redshift.guard import GuardError, check_read_only, scan
 
 
 @pytest.mark.parametrize(
@@ -114,17 +114,8 @@ def test_even_backslashes_before_quote_are_unambiguous():
 
 def test_split_ignores_semicolons_in_literals_and_comments():
     sql = "CREATE TABLE a (x int); -- c;\nINSERT INTO a VALUES ('x;y'); /* ; */ SELECT 1;"
-    assert len(split_statements(sql)) == 3
+    assert len(scan(sql)) == 3
 
 
 def test_nested_block_comment():
     assert len(scan("SELECT /* a /* b */ ; c */ 1")) == 1
-
-
-def test_referenced_relations():
-    sql = "SELECT * FROM mart.mv_a a JOIN mv_b b ON a.k = b.k WHERE x IN (SELECT k FROM Mart.MV_A)"
-    assert referenced_relations(sql) == ["mart.mv_a", "mv_b"]
-
-
-def test_referenced_relations_ignores_literals():
-    assert referenced_relations("SELECT 'FROM mart.mv_x' FROM mart.mv_y") == ["mart.mv_y"]

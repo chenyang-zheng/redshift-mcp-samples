@@ -6,7 +6,6 @@ fit how the data platform serves data, or none of them.
     DataApi        run SQL through the Redshift Data API (data_api.py)
       .read_only     guarded, in a read-only transaction; binds parameters;
                      can set session context variables for row-level security
-      .execute       one trusted statement as-is
     SqlTemplates   reviewed SQL in .sql files with :name placeholders (templates.py)
     catalog        list readable tables, describe one (catalog.py)
     guard          the read-only statement check on its own (guard.py)

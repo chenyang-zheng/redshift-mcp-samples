@@ -101,7 +101,7 @@ class Settings:
             raise ConfigError(f"Set {PREFIX}DB_USER or {PREFIX}SECRET_ARN, not both.")
 
     def target(self) -> dict:
-        """The connection arguments every ExecuteStatement call carries.
+        """The connection arguments every statement is submitted with.
 
         How the Data API signs in to the database follows from which of
         these are present:

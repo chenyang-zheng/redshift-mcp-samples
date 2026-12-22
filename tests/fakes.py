@@ -8,12 +8,8 @@ class FakeClient:
         self.calls = []
         self.pages = pages or []
         self.describe = describe or [
-            {"Status": "FINISHED", "HasResultSet": bool(pages), "ResultRows": total_rows, "Duration": 2_000_000}
+            {"Status": "FINISHED", "HasResultSet": bool(pages), "ResultRows": total_rows}
         ]
-
-    def execute_statement(self, **kw):
-        self.calls.append(("execute_statement", kw))
-        return {"Id": "s1"}
 
     def batch_execute_statement(self, **kw):
         self.calls.append(("batch_execute_statement", kw))
@@ -51,7 +47,7 @@ def read_only_batch(columns, rows, total_rows=None, setters=0):
     subs = [{"Id": "b1:1", "Status": "FINISHED"}]
     subs += [{"Id": f"b1:{i + 2}", "Status": "FINISHED", "HasResultSet": True, "ResultRows": 1} for i in range(setters)]
     subs.append({"Id": f"b1:{setters + 2}", "Status": "FINISHED", "HasResultSet": True,
-                 "ResultRows": len(rows) if total_rows is None else total_rows, "Duration": 1_000_000})
+                 "ResultRows": len(rows) if total_rows is None else total_rows})
     subs.append({"Id": f"b1:{setters + 3}", "Status": "FINISHED"})
     page = {"ColumnMetadata": [{"name": n, "typeName": t} for n, t in columns], "Records": rows}
     return FakeClient(pages=[page], describe=[{"Status": "FINISHED", "SubStatements": subs}])

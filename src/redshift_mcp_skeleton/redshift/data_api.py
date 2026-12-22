@@ -5,14 +5,10 @@ path into the VPC, a JDBC driver, or a connection pool. It works the same way
 against a Redshift Serverless workgroup and a provisioned cluster; only the
 connection arguments differ (see Settings.target).
 
-Two ways to run a statement:
-
-    read_only(sql, params, session_vars=...)   guarded, inside BEGIN READ ONLY ... ROLLBACK.
-                                               For SQL a model wrote and for SQL templates.
-    execute(sql, params)                       one trusted statement as-is (autocommit).
-
-Both bind `:name` parameters on the server, so a value never becomes part of
-the SQL text.
+There is one way to run a statement, for SQL templates and for SQL a model
+wrote alike: `read_only`. It checks the statement, runs it inside
+BEGIN READ ONLY ... ROLLBACK, and binds `:name` parameters on the server, so
+a value never becomes part of the SQL text.
 """
 
 from __future__ import annotations
@@ -70,8 +66,6 @@ class QueryResult(Result):
 
     column_types: list[str] = field(default_factory=list)
     statement_id: str = ""
-    duration_ms: int = 0  # execution time reported by Redshift
-    elapsed_ms: int = 0   # wall clock including queueing and polling
 
 
 def _convert(cell: dict, type_name: str) -> Any:
@@ -111,14 +105,6 @@ class DataApi:
 
     # ---- low level: the three Data API steps -------------------------------
 
-    def submit(self, sql: str, params: dict[str, Any] | None = None, name: str = STATEMENT_NAME) -> str:
-        kwargs = dict(self.settings.target(), Sql=sql, StatementName=name[:500])
-        if params:
-            # Server-side binding of :name placeholders. Values travel as
-            # strings, so cast in SQL where the type matters.
-            kwargs["Parameters"] = [{"name": k, "value": str(v)} for k, v in params.items()]
-        return self.client.execute_statement(**kwargs)["Id"]
-
     def submit_batch(self, sqls: list[str], params: dict[str, Any] | None = None, name: str = STATEMENT_NAME) -> str:
         """Run several statements in one call, as one transaction and one database session.
 
@@ -129,6 +115,7 @@ class DataApi:
             raise ValueError(f"A batch takes 1..{BATCH_LIMIT} statements, got {len(sqls)}")
         kwargs = dict(self.settings.target(), Sqls=sqls, StatementName=name[:500])
         if params:
+            # Values travel as strings, so cast in SQL where the type matters.
             kwargs["Parameters"] = [{"name": k, "value": str(v)} for k, v in params.items()]
         return self.client.batch_execute_statement(**kwargs)["Id"]
 
@@ -180,26 +167,6 @@ class DataApi:
 
     # ---- high level --------------------------------------------------------
 
-    def execute(
-        self,
-        sql: str,
-        params: dict[str, Any] | None = None,
-        *,
-        max_rows: int | None = None,
-        name: str = STATEMENT_NAME,
-        timeout_s: int | None = None,
-    ) -> QueryResult:
-        """Run one trusted statement as-is (autocommit), with optional :name parameters.
-
-        For SQL text you wrote, with values bound server-side. Nothing stops
-        this statement from writing, so never pass model-written SQL here;
-        use read_only for that, and prefer read_only for templates too.
-        """
-        started = time.monotonic()
-        sid = self.submit(sql, params, name)
-        desc = self.wait(sid, timeout_s)
-        return self._result(sid, desc, max_rows, started)
-
     def read_only(
         self,
         sql: str,
@@ -238,11 +205,10 @@ class DataApi:
             # The name is validated above and written by the tool author, not
             # the model; the value is bound. TRUE = for this transaction only.
             setters.append(f"SELECT set_config('{var}', :{key}, TRUE)")
-        started = time.monotonic()
         sid = self.submit_batch(["BEGIN READ ONLY", *setters, stmt, "ROLLBACK"], bound, name)
         desc = self.wait(sid, timeout_s)
         sub = desc["SubStatements"][1 + len(setters)]
-        return self._result(sub["Id"], sub, max_rows, started)
+        return self._result(sub["Id"], sub, max_rows)
 
     def ensure_not_superuser(self) -> None:
         """Refuse to serve as a database superuser.
@@ -266,16 +232,14 @@ class DataApi:
                 "to accept the risk."
             )
 
-    def _result(self, statement_id: str, desc: dict, max_rows: int | None, started: float) -> QueryResult:
+    def _result(self, statement_id: str, desc: dict, max_rows: int | None) -> QueryResult:
         result = QueryResult(
             statement_id=statement_id,
-            duration_ms=int(desc.get("Duration", 0) / 1_000_000),
             total_rows=max(int(desc.get("ResultRows", 0)), 0),
         )
         if desc.get("HasResultSet"):
             result.columns, result.column_types, result.rows = self.fetch(statement_id, max_rows)
             result.total_rows = max(result.total_rows, len(result.rows))
-        result.elapsed_ms = int((time.monotonic() - started) * 1000)
         return result
 
 
