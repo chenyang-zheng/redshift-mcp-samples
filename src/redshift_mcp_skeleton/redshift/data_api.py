@@ -23,8 +23,7 @@ from typing import Any, Mapping
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from ..core.errors import SetupRequired, ToolFailure, TryAgainLater
-from ..core.result import HARD_MAX_ROWS, Result
+from ..core import HARD_MAX_ROWS, Result, SetupRequired, ToolFailure, TryAgainLater
 from . import guard
 from .config import ConfigError, Settings
 

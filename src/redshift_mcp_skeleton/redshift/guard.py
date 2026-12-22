@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..core.errors import InvalidInput
+from ..core import InvalidInput
 
 MAX_SQL_CHARS = 100_000  # Data API limit is 100 KB per statement
 

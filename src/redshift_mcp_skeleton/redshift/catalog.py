@@ -5,8 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..core.errors import InvalidInput
-from ..core.result import jsonable
+from ..core import InvalidInput, jsonable
 from .data_api import DataApi
 
 SAMPLE_ROWS = 3

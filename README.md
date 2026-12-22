@@ -33,7 +33,8 @@ flowchart TB
 | 路径 | 内容 |
 |---|---|
 | `src/redshift_mcp_skeleton/server.py` | 入口：按环境变量选择工具集、组装给模型的使用说明、启动 |
-| `src/redshift_mcp_skeleton/core/tooling.py` | `@tool` 装饰器和每次调用的固定步骤 |
+| `src/redshift_mcp_skeleton/core/contract.py` | 工具契约：`@tool` 装饰器 |
+| `src/redshift_mcp_skeleton/core/tooling.py` | 每次调用的固定步骤 |
 | `src/redshift_mcp_skeleton/core/caller.py` | 调用者对象 `Caller` 和本机模式的身份来源 |
 | `src/redshift_mcp_skeleton/core/result.py` | 返回结果 `Result` 和统一的返回形状 |
 | `src/redshift_mcp_skeleton/core/paging.py` | 大结果逐页返回：游标和它的归属检查 |
@@ -282,7 +283,7 @@ async def all_rows(session, sql, max_rows=10_000):
 
 数据库拒绝访问时，固定工具只返回一句中性的话，数据库原文（含对象名）写进服务端日志，编号记在审计记录的 `reference` 里。`explore` 的工具返回原文，因为 SQL 或表名本来就是模型写的。
 
-工具函数里直接抛出 `core.errors` 里对应的异常即可，例如参数不对时抛 `InvalidInput`。其他异常都归入 `internal`，包括 `ValueError`：很多库也会抛它，原文可能含内部地址。只想让运维看到的内容放进 `detail`，如 `NotAllowed("...", detail=原文)`。来自其他库的异常可以通过翻译函数归类，`redshift/data_api.py` 的 `translate_aws_error` 是一个例子。
+工具函数里直接抛出 `core` 导出的对应的异常即可，例如参数不对时抛 `InvalidInput`。其他异常都归入 `internal`，包括 `ValueError`：很多库也会抛它，原文可能含内部地址。只想让运维看到的内容放进 `detail`，如 `NotAllowed("...", detail=原文)`。来自其他库的异常可以通过翻译函数归类，`redshift/data_api.py` 的 `translate_aws_error` 是一个例子。
 
 ## 审计记录
 

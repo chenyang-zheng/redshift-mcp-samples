@@ -1,19 +1,8 @@
-"""The tool contract and what the framework does around every tool call.
+"""What the framework does around every tool call.
 
-A tool is a plain function with `@tool(...)` on it:
-
-    @tool(toolset="examples", max_rows=50)
-    def top_customers(caller: Caller, top_n: TopN = 10) -> Result:
-        '''What the tool answers, written for the model.'''
-        return ...   # fetch the data however your platform provides it
-
-The contract is the decorator arguments, the docstring and the type
-annotations. How the function gets its data is its own business: the
-framework never looks inside.
-
-`register` wraps each function so that every call, of every tool, goes
-through the same steps (a call that fails step 1 ends there, without an
-audit record):
+`register` wraps each function declared with @tool (see contract.py) so that
+every call, of every tool, goes through the same steps (a call that fails
+step 1 ends there, without an audit record):
 
     1. arguments are validated against the annotations     (by the MCP SDK)
     2. the caller is resolved and passed in, if the function asks for one
@@ -27,7 +16,6 @@ from __future__ import annotations
 
 import inspect
 import time
-from dataclasses import dataclass
 from typing import Any, Callable, Collection, Iterable
 
 from mcp.server.mcpserver import MCPServer
@@ -36,84 +24,14 @@ from mcp.types import ToolAnnotations
 
 from . import audit
 from .caller import Caller, Identity
+from .contract import ConventionError, ToolSpec, spec_of, tool
+from .conventions import problems
 from .errors import InvalidInput, NotAllowed, ToolFailure, Translator, classify
 from .paging import Cursors
 from .result import HARD_MAX_ROWS, MAX_RESULT_CHARS, Result, envelope, jsonable, size_of
 
 # Every tool of this server only reads, and only from the configured database.
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
-
-
-@dataclass(frozen=True)
-class ToolSpec:
-    fn: Callable[..., Any]
-    name: str
-    description: str
-    toolset: str
-    max_rows: int
-    log_args: bool
-    free_sql: bool
-    paged: bool
-    caller_param: str | None  # name of the parameter annotated `Caller`, if any
-
-
-class ConventionError(Exception):
-    """A tool breaks a rule of the framework. Raised at start-up, not per call."""
-
-
-def tool(
-    *,
-    toolset: str,
-    max_rows: int = 200,
-    name: str | None = None,
-    description: str | None = None,
-    log_args: bool = True,
-    free_sql: bool = False,
-    paged: bool = False,
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Declare a function as a tool. It stays an ordinary, directly callable function.
-
-    Put it on top: other decorators go below @tool, or they would not take effect.
-
-    toolset      the group it belongs to; a deployment enables toolsets, not single tools
-    max_rows     most rows a Result may return in one call (at most HARD_MAX_ROWS)
-    name         tool name shown to the model; defaults to the function name
-    description  text shown to the model; defaults to the docstring
-    log_args     False keeps argument values out of the audit record (not out of error details in the server log)
-    free_sql     True when the tool runs SQL the model wrote; such a tool cannot be
-                 served together with tools that take a Caller (see conventions.py)
-    paged        True lets a program fetch the rows beyond max_rows page by page (see paging.py)
-    """
-
-    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-        signature = inspect.signature(fn, eval_str=True)
-        callers = [p.name for p in signature.parameters.values() if p.annotation is Caller]
-        fn.__tool_spec__ = ToolSpec(  # type: ignore[attr-defined]
-            fn=fn,
-            name=name or fn.__name__,
-            description=inspect.cleandoc(description or fn.__doc__ or ""),
-            toolset=toolset,
-            max_rows=max_rows,
-            log_args=log_args,
-            free_sql=free_sql,
-            paged=paged,
-            caller_param=callers[0] if callers else None,
-        )
-        return fn
-
-    return decorator
-
-
-def spec_of(fn: Callable[..., Any]) -> ToolSpec:
-    spec = getattr(fn, "__tool_spec__", None)
-    if spec is None:
-        raise ConventionError(f"{getattr(fn, '__name__', fn)!r} is not declared with @tool")
-    if spec.fn is not fn:
-        # functools.wraps copies the spec onto the wrapper, but the spec still
-        # points at the inner function: the server would run the tool without
-        # the wrapper, for example without its permission check.
-        raise ConventionError(f"{spec.name!r} has a decorator above @tool, which would be skipped; put @tool on top")
-    return spec
 
 
 def _shape(spec: ToolSpec, value: Any, cursors: Cursors, caller: Caller | None) -> dict:
@@ -220,8 +138,6 @@ def register(
     translators: Iterable[Translator] = (),
 ) -> list[str]:
     """Expose the tools of the enabled toolsets, and fetch_page if one is paged. Returns their names."""
-    from .conventions import problems  # here to avoid a circular import
-
     specs = [spec for spec in map(spec_of, tools) if spec.toolset in toolsets]
     cursors = Cursors()
     if any(spec.paged for spec in specs):

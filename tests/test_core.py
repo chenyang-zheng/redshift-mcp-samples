@@ -22,10 +22,11 @@ from redshift_mcp_skeleton.core import (
     env_identity, register, tool,
 )
 from redshift_mcp_skeleton.core.caller import ENV_CALLER_ID, CallerFromModel
+from redshift_mcp_skeleton.core.contract import spec_of
 from redshift_mcp_skeleton.core.conventions import problems
 from redshift_mcp_skeleton.core.params import Month, TopN
 from redshift_mcp_skeleton.core.result import MAX_RESULT_CHARS, size_of
-from redshift_mcp_skeleton.core.tooling import bind, spec_of
+from redshift_mcp_skeleton.core.tooling import bind
 
 ALICE = Caller("alice")
 

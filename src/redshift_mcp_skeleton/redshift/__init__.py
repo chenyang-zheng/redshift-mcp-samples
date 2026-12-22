@@ -1,7 +1,9 @@
 """Data-access building blocks for Amazon Redshift.
 
-Optional, and independent of each other: a tool function uses the ones that
-fit how the data platform serves data, or none of them.
+Responsible for connecting, running statements read-only and looking up what
+can be read. Not for tools: nothing here knows the MCP protocol or which tool
+is asking. Optional, and independent of each other: a tool function uses the
+ones that fit how the data platform serves data, or none of them.
 
     DataApi        run SQL through the Redshift Data API (data_api.py)
       .read_only     guarded, in a read-only transaction; binds parameters;

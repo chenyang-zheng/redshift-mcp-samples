@@ -29,7 +29,7 @@ import boto3
 from botocore.credentials import AssumeRoleCredentialFetcher, DeferredRefreshableCredentials
 from botocore.session import get_session
 
-from ..core.errors import SetupRequired
+from ..core import SetupRequired
 
 PREFIX = "REDSHIFT_MCP_"
 ROLE_SESSION_NAME = "redshift-mcp"

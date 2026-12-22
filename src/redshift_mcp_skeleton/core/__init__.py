@@ -1,13 +1,18 @@
 """Framework core: the tool contract and what happens around every tool call.
 
-Nothing in this package knows where the data comes from. See tooling.py for
-the call sequence, and the `redshift` package for data-access building blocks.
+Responsible for the contract, caller identity, the shape and limits of
+results, failure categories, audit and the convention checks. Not for getting
+data: nothing here knows Redshift, AWS or any business. Start with
+contract.py (what a tool is), then tooling.py (what happens around a call).
+
+Other packages use the names below and the parameter types in params.py.
 """
 
 from .caller import Caller, Identity, env_identity
+from .contract import ConventionError, tool
 from .errors import InvalidInput, NotAllowed, SetupRequired, ToolFailure, TryAgainLater
-from .result import HARD_MAX_ROWS, Result
-from .tooling import ConventionError, register, tool
+from .result import HARD_MAX_ROWS, Result, jsonable
+from .tooling import register
 
 __all__ = [
     "Caller",
@@ -21,6 +26,7 @@ __all__ = [
     "ToolFailure",
     "TryAgainLater",
     "env_identity",
+    "jsonable",
     "register",
     "tool",
 ]

@@ -5,7 +5,7 @@ from fakes import FakeClient, cells, read_only_batch
 
 from redshift_mcp_skeleton.core import Caller, InvalidInput, NotAllowed, Result
 from redshift_mcp_skeleton.core.conventions import problems
-from redshift_mcp_skeleton.core.tooling import spec_of
+from redshift_mcp_skeleton.core.contract import spec_of
 from redshift_mcp_skeleton.redshift import DataApi, PermissionDenied, Settings
 from redshift_mcp_skeleton.tools import examples, explore
 
