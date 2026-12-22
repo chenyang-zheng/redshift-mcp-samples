@@ -36,10 +36,10 @@ def redshift(n, *, ceiling, page=700):
 class Server:
     """Tools called the way a client calls them; `caller` says who the server takes the client for."""
 
-    def __init__(self, *tools, caller=None):
+    def __init__(self, *tools, caller=None, before=None):
         self.caller = caller
         self.mcp = MCPServer("x")
-        self.names = register(self.mcp, tools, toolsets={"t", "explore"}, identity=lambda: self.caller)
+        self.names = register(self.mcp, tools, toolsets={"t", "explore"}, identity=lambda: self.caller, before=before)
 
     def call(self, name, **arguments):
         return json.loads(asyncio.run(self.mcp.call_tool(name, arguments)).content[0].text)
@@ -140,6 +140,12 @@ def test_without_paged_the_rest_is_cut_off_and_there_is_no_page_tool():
     out = server.call("top_orders")
     assert server.names == ["top_orders"]
     assert (out["row_count"], out["truncated"], "next_cursor" in out) == (100, True, False)
+
+
+def test_the_check_before_every_tool_covers_later_pages_too():
+    calls = []
+    Server(my_orders, caller=ALICE, before=lambda spec, *_: calls.append(spec.name)).pages("my_orders")
+    assert calls == ["my_orders", "fetch_page", "fetch_page"]
 
 
 # ---- who may use a cursor ---------------------------------------------------

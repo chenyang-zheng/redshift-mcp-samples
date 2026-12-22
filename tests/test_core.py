@@ -39,8 +39,8 @@ def nobody():
     return None
 
 
-def bound(fn, identity=as_alice, translators=()):
-    return bind(spec_of(fn), identity=identity, translators=translators)
+def bound(fn, identity=as_alice, translators=(), before=None):
+    return bind(spec_of(fn), identity=identity, translators=translators, before=before)
 
 
 def audit_records(caplog):
@@ -105,6 +105,51 @@ def test_a_broken_identity_source_stops_the_call():
 
     with pytest.raises(ToolError, match="^setup_required: identity source is misconfigured"):
         bound(public_figures, identity=broken)(month="2026-03")
+
+
+# ---- before -----------------------------------------------------------------
+
+def test_before_sees_tool_caller_and_a_copy_of_the_arguments():
+    seen = []
+
+    def before(spec, caller, arguments):
+        seen.append((spec.name, caller, dict(arguments)))
+        arguments["top_n"] = 99
+
+    assert bound(whose_orders, before=before)(top_n=3) == {"user": "alice", "top_n": 3}
+    assert seen == [("whose_orders", ALICE, {"top_n": 3})]
+
+
+def refuse(spec, caller, arguments):
+    raise NotAllowed("analysts only")
+
+
+def crash(spec, caller, arguments):
+    raise KeyError("role")
+
+
+async def forgotten_await(spec, caller, arguments):
+    raise NotAllowed("never raised, because nobody awaits it")
+
+
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
+@pytest.mark.parametrize(
+    "before, text",
+    [(refuse, "not_allowed: analysts only"), (crash, "internal: "), (lambda *_: False, "internal: "), (forgotten_await, "internal: ")],
+    ids=["refuses", "crashes", "returns a value", "async"],
+)
+def test_the_tool_runs_only_if_before_clearly_lets_it(before, text, caplog):
+    ran = []
+
+    @tool(toolset="t")
+    def report() -> dict:
+        """A tool that must not run."""
+        ran.append(1)
+        return {}
+
+    with pytest.raises(ToolError, match=f"^{text}"):
+        bound(report, before=before)()
+    assert ran == [] and audit_records(caplog)[-1]["outcome"] == text.split(":")[0]
 
 
 # ---- result envelope --------------------------------------------------------

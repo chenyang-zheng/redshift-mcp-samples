@@ -9,12 +9,13 @@ Other packages use the names below and the parameter types in params.py.
 """
 
 from .caller import Caller, Identity, env_identity
-from .contract import ConventionError, tool
+from .contract import ConventionError, ToolSpec, tool
 from .errors import InvalidInput, NotAllowed, SetupRequired, ToolFailure, TryAgainLater
 from .result import HARD_MAX_ROWS, Result, jsonable
-from .tooling import register
+from .tooling import Before, register
 
 __all__ = [
+    "Before",
     "Caller",
     "ConventionError",
     "HARD_MAX_ROWS",
@@ -24,6 +25,7 @@ __all__ = [
     "Result",
     "SetupRequired",
     "ToolFailure",
+    "ToolSpec",
     "TryAgainLater",
     "env_identity",
     "jsonable",

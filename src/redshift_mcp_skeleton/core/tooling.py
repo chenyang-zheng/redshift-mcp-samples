@@ -6,7 +6,7 @@ step 1 ends there, without an audit record):
 
     1. arguments are validated against the annotations     (by the MCP SDK)
     2. the caller is resolved and passed in, if the function asks for one
-    3. the function runs
+    3. `before` may refuse the call, if the server has one; then the function runs
     4. a Result is cut to the row and size limits and put in the standard envelope
     5. a failure is sorted into a category the model can act on
     6. one audit record is written, success or not
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import inspect
 import time
-from typing import Any, Callable, Collection, Iterable
+from typing import Any, Callable, Collection, Iterable, Mapping
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -32,6 +32,15 @@ from .result import HARD_MAX_ROWS, MAX_RESULT_CHARS, Result, envelope, jsonable,
 
 # Every tool of this server only reads, and only from the configured database.
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+# A check that applies to every tool, for example who may call which tool, or
+# a rate limit. An ordinary (not async) function, called once per call, after
+# the caller is known and before the tool function runs. It receives the
+# contract of the tool, the caller (None when there is none) and a copy of the
+# arguments. It returns None to let the call go ahead and raises to refuse it:
+# NotAllowed, TryAgainLater, ... reach the model as such, anything else is an
+# internal failure. It never sees the result, so it is no place for metrics.
+Before = Callable[[ToolSpec, "Caller | None", Mapping[str, Any]], None]
 
 
 def _shape(spec: ToolSpec, value: Any, cursors: Cursors, caller: Caller | None) -> dict:
@@ -66,6 +75,7 @@ def bind(
     spec: ToolSpec,
     *,
     identity: Identity,
+    before: Before | None = None,
     translators: Iterable[Translator] = (),
     cursors: Cursors | None = None,
 ) -> Callable[..., dict]:
@@ -108,6 +118,9 @@ def bind(
                         "this tool answers on behalf of a user, and the server has no caller identity configured"
                     )
                 passed[spec.caller_param] = caller
+            if before is not None and before(spec, caller, dict(arguments)) is not None:
+                # `return False` or an async function: meant to refuse, perhaps. Do not guess.
+                raise ToolFailure("`before` returned a value; it must return None, or raise to refuse the call")
             value = spec.fn(**passed)
             payload = _shape(spec, value, cursors, caller)
         except Exception as exc:
@@ -135,6 +148,7 @@ def register(
     *,
     toolsets: Collection[str],
     identity: Identity,
+    before: Before | None = None,
     translators: Iterable[Translator] = (),
 ) -> list[str]:
     """Expose the tools of the enabled toolsets, and fetch_page if one is paged. Returns their names."""
@@ -147,7 +161,7 @@ def register(
         raise ConventionError("Tools break the framework conventions:\n  - " + "\n  - ".join(found))
     for spec in specs:
         mcp.add_tool(
-            bind(spec, identity=identity, translators=translators, cursors=cursors),
+            bind(spec, identity=identity, before=before, translators=translators, cursors=cursors),
             name=spec.name,
             description=spec.description,
             annotations=READ_ONLY,
