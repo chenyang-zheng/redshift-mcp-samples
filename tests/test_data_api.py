@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -200,6 +201,24 @@ def test_read_only_binds_parameters_in_the_same_batch():
     # The value never enters the SQL text; numbers travel as strings.
     assert client.batches() == [["BEGIN READ ONLY", "SELECT :a AS n, :b", "ROLLBACK"]]
     assert client.batch_parameters() == [{"a": "x'; DROP TABLE t; --", "b": "1"}]
+
+
+def test_numbers_booleans_and_dates_are_bound_as_text():
+    client = read_only_batch([("n", "int8")], [])
+    DataApi(SETTINGS, client=client).read_only(
+        "SELECT :i, :f, :d, :b, :day", {"i": 1, "f": 0.5, "d": Decimal("1.50"), "b": True, "day": date(2026, 3, 1)}
+    )
+    assert client.batch_parameters() == [{"i": "1", "f": "0.5", "d": "1.50", "b": "True", "day": "2026-03-01"}]
+
+
+@pytest.mark.parametrize("value", [None, ["华东", "华南"], ("a",), {"a": 1}, b"x"], ids=lambda v: type(v).__name__)
+def test_a_value_that_cannot_be_bound_is_refused_before_any_call(value):
+    client = FakeClient()
+    with pytest.raises(TypeError, match="parameter :region .* cannot be bound.*second SQL template"):
+        DataApi(SETTINGS, client=client).read_only("SELECT 1 WHERE region = :region", {"region": value})
+    with pytest.raises(TypeError, match="cannot be bound"):
+        DataApi(SETTINGS, client=client).read_only("SELECT 1", session_vars={"app.user_id": value})
+    assert client.calls == []
 
 
 def test_session_variables_are_set_before_the_statement_and_bound():

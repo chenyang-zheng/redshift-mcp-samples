@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from functools import partial
 from typing import Any, Mapping
@@ -93,6 +94,19 @@ def _convert(cell: dict, type_name: str) -> Any:
     return None
 
 
+def _bind(params: Mapping[str, Any]) -> list[dict]:
+    """Values as Data API parameters. They travel as text, so cast in SQL where the type matters."""
+    for name, value in params.items():
+        # The Data API has no parameter for NULL or for a list. As text they would
+        # become 'None' or "['a', 'b']", match nothing and look like an empty result.
+        if not isinstance(value, (str, int, float, Decimal, date)):  # bool is an int, datetime is a date
+            raise TypeError(
+                f"parameter :{name} is {type(value).__name__}, which cannot be bound. For an optional filter use a second "
+                "SQL template, or an agreed value such as 'ALL' that the SQL tests for; for a list use one parameter per value"
+            )
+    return [{"name": k, "value": v if isinstance(v, str) else str(v)} for k, v in params.items()]
+
+
 class DataApi:
     """One connection target. Creating it checks nothing about the database user.
 
@@ -123,8 +137,7 @@ class DataApi:
             raise ValueError(f"A batch takes 1..{BATCH_LIMIT} statements, got {len(sqls)}")
         kwargs = dict(self.settings.target(), Sqls=sqls, StatementName=name[:500])
         if params:
-            # Values travel as strings, so cast in SQL where the type matters.
-            kwargs["Parameters"] = [{"name": k, "value": str(v)} for k, v in params.items()]
+            kwargs["Parameters"] = _bind(params)
         return self.client.batch_execute_statement(**kwargs)["Id"]
 
     def wait(self, statement_id: str, timeout_s: int | None = None) -> dict:
@@ -197,7 +210,8 @@ class DataApi:
 
         max_rows      most rows to hand out in all, never above REDSHIFT_MCP_MAX_ROWS.
                       The result holds the first ones; `more` reads the rest.
-        params        values for `:name` placeholders, bound on the server.
+        params        values for `:name` placeholders, bound on the server:
+                      text, numbers, booleans and dates. None and lists are refused.
         session_vars  session context variables to set before the statement,
                       e.g. {"app.user_id": caller.user_id}. A row-level
                       security policy can read them with current_setting()
