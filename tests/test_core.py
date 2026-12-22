@@ -1,0 +1,366 @@
+"""The framework core: contract, caller injection, envelope, failure categories, audit, conventions."""
+
+import asyncio
+import inspect
+import json
+import logging
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from redshift_mcp_skeleton.core import (
+    Caller, ConventionError, InvalidInput, NotAllowed, Result, SetupRequired, ToolFailure, TryAgainLater,
+    env_identity, register, tool,
+)
+from redshift_mcp_skeleton.core.caller import ENV_CALLER_ID
+from redshift_mcp_skeleton.core.conventions import problems
+from redshift_mcp_skeleton.core.params import Month, TopN
+from redshift_mcp_skeleton.core.tooling import bind, spec_of
+
+ALICE = Caller("alice")
+
+
+def as_alice():
+    return ALICE
+
+
+def nobody():
+    return None
+
+
+def bound(fn, identity=as_alice, translators=()):
+    return bind(spec_of(fn), identity=identity, translators=translators)
+
+
+def audit_records(caplog):
+    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "redshift_mcp_skeleton.audit"]
+
+
+@pytest.fixture(autouse=True)
+def capture_audit(caplog):
+    caplog.set_level(logging.INFO, logger="redshift_mcp_skeleton.audit")
+
+
+# ---- caller -----------------------------------------------------------------
+
+@tool(toolset="t")
+def whose_orders(caller: Caller, top_n: TopN = 5) -> dict:
+    """Orders of the current user, most recent first."""
+    return {"user": caller.user_id, "top_n": top_n}
+
+
+@tool(toolset="t")
+def public_figures(month: Month) -> dict:
+    """Figures everyone may see, for one month."""
+    return {"month": month}
+
+
+def test_the_caller_is_passed_in_by_the_server_and_is_not_a_tool_parameter():
+    call = bound(whose_orders)
+    assert list(inspect.signature(call).parameters) == ["top_n"]
+    assert call(top_n=3) == {"user": "alice", "top_n": 3}
+
+
+def test_a_tool_that_needs_a_caller_refuses_when_there_is_none(caplog):
+    ran = []
+
+    @tool(toolset="t")
+    def secret_rows(caller: Caller) -> dict:
+        """Rows that depend on who is asking."""
+        ran.append(caller)
+        return {}
+
+    with pytest.raises(ToolError, match="^not_allowed: .*no caller identity"):
+        bound(secret_rows, identity=nobody)()
+    assert ran == []  # fail closed: the function never ran
+    assert audit_records(caplog)[-1]["outcome"] == "not_allowed"
+
+
+def test_a_tool_without_a_caller_parameter_works_without_an_identity():
+    assert bound(public_figures, identity=nobody)(month="2026-03") == {"month": "2026-03"}
+
+
+def test_env_identity():
+    assert env_identity({})() is None
+    assert env_identity({ENV_CALLER_ID: "  "})() is None
+    assert env_identity({ENV_CALLER_ID: "alice@example.com"})() == Caller("alice@example.com")
+    with pytest.raises(SetupRequired):
+        env_identity({ENV_CALLER_ID: "alice'; DROP TABLE x"})()
+
+
+def test_a_broken_identity_source_stops_the_call():
+    def broken():
+        raise SetupRequired("identity source is misconfigured")
+
+    with pytest.raises(ToolError, match="^setup_required: identity source is misconfigured"):
+        bound(public_figures, identity=broken)(month="2026-03")
+
+
+# ---- result envelope --------------------------------------------------------
+
+def test_a_result_is_cut_to_max_rows_and_says_so():
+    @tool(toolset="t", max_rows=2)
+    def five_rows() -> Result:
+        """Five rows, of which the tool may return two."""
+        return Result(columns=["n", "amt", "d"], rows=[[i, Decimal("1.50"), date(2026, 1, i + 1)] for i in range(5)], total_rows=5)
+
+    assert bound(five_rows)() == {
+        "columns": ["n", "amt", "d"],
+        "rows": [[0, 1.5, "2026-01-01"], [1, 1.5, "2026-01-02"]],
+        "row_count": 2,
+        "truncated": True,
+        "total_rows": 5,
+    }
+
+
+def test_truncation_upstream_is_reported_too():
+    @tool(toolset="t", max_rows=10)
+    def already_cut() -> Result:
+        """The source produced 40 rows and handed over 3."""
+        return Result(columns=["n"], rows=[[1], [2], [3]], total_rows=40)
+
+    out = bound(already_cut)()
+    assert (out["row_count"], out["truncated"], out["total_rows"]) == (3, True, 40)
+
+
+def test_as_of_and_notes_appear_only_when_the_source_provides_them():
+    @tool(toolset="t")
+    def with_extras() -> Result:
+        """A result that knows how current it is."""
+        return Result(columns=["n"], rows=[[1]], total_rows=1, as_of=date(2026, 12, 21), notes=["rate = a / b"])
+
+    @tool(toolset="t")
+    def plain() -> Result:
+        """A result without extras."""
+        return Result(columns=["n"], rows=[[1]], total_rows=1)
+
+    assert bound(with_extras)() == {
+        "columns": ["n"], "rows": [[1]], "row_count": 1, "truncated": False,
+        "as_of": "2026-12-21", "notes": ["rate = a / b"],
+    }
+    assert bound(plain)() == {"columns": ["n"], "rows": [[1]], "row_count": 1, "truncated": False}
+
+
+def test_a_dict_passes_through_json_safe():
+    @tool(toolset="t")
+    def facts() -> dict:
+        """Something that is not a table."""
+        return {"amount": Decimal("2"), "raw": b"\x01\xff"}
+
+    assert bound(facts)() == {"amount": 2, "raw": "01ff"}
+
+
+# ---- failure categories -----------------------------------------------------
+
+@pytest.mark.parametrize(
+    "error, text",
+    [
+        (InvalidInput("month must be YYYY-MM"), "invalid_input: month must be YYYY-MM"),
+        (ValueError("bad name"), "invalid_input: bad name"),
+        (NotAllowed("not your region"), "not_allowed: not your region"),
+        (TryAgainLater("busy"), "try_again_later: busy"),
+        (SetupRequired("set REDSHIFT_MCP_DATABASE"), "setup_required: set REDSHIFT_MCP_DATABASE"),
+    ],
+)
+def test_expected_failures_reach_the_model_with_their_category(error, text, caplog):
+    @tool(toolset="t")
+    def failing() -> dict:
+        """A tool that fails in a known way."""
+        raise error
+
+    with pytest.raises(ToolError) as caught:
+        bound(failing)()
+    assert str(caught.value) == text
+    assert audit_records(caplog)[-1]["outcome"] == text.split(":")[0]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("table dwd.secret_salary missing"), ToolFailure("password=hunter2"), KeyError("x")])
+def test_unexpected_failures_reveal_nothing_but_a_reference(error, caplog):
+    @tool(toolset="t")
+    def crashing() -> dict:
+        """A tool that hits a defect."""
+        raise error
+
+    with pytest.raises(ToolError) as caught:
+        bound(crashing)()
+    text = str(caught.value)
+    assert text.startswith("internal: ") and "secret_salary" not in text and "hunter2" not in text
+    record = audit_records(caplog)[-1]
+    assert record["outcome"] == "internal" and record["reference"] in text
+    # The details are in the server log, under the same reference.
+    assert any(record["reference"] in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_returning_something_else_is_a_defect_of_the_tool():
+    @tool(toolset="t")
+    def wrong() -> dict:
+        """A tool that returns the wrong thing."""
+        return [1, 2, 3]
+
+    with pytest.raises(ToolError, match="^internal: "):
+        bound(wrong)()
+
+
+def test_translators_sort_foreign_exceptions():
+    class DriverBusy(Exception):
+        pass
+
+    @tool(toolset="t")
+    def uses_driver() -> dict:
+        """A tool whose data source raises its own exception types."""
+        raise DriverBusy()
+
+    def translate(exc):
+        return TryAgainLater("the warehouse is busy") if isinstance(exc, DriverBusy) else None
+
+    with pytest.raises(ToolError, match="^try_again_later: the warehouse is busy"):
+        bound(uses_driver, translators=[translate])()
+
+
+# ---- audit ------------------------------------------------------------------
+
+def test_every_call_leaves_one_audit_record(caplog):
+    @tool(toolset="t", max_rows=1)
+    def two_rows(caller: Caller, region: str) -> Result:
+        """Two rows for a region."""
+        return Result(columns=["n"], rows=[[1], [2]], total_rows=2)
+
+    bound(two_rows)(region="华东")
+    (record,) = audit_records(caplog)
+    assert record["tool"] == "two_rows" and record["caller"] == "alice" and record["outcome"] == "ok"
+    assert record["arguments"] == {"region": "华东"}  # the caller is not an argument
+    assert (record["row_count"], record["truncated"]) == (1, True)
+    assert "time" in record and record["duration_ms"] >= 0
+
+
+def test_audit_can_leave_argument_values_out_and_clips_long_ones(caplog):
+    @tool(toolset="t", log_args=False)
+    def lookup(name: str) -> dict:
+        """Look someone up by name."""
+        return {}
+
+    @tool(toolset="t")
+    def run_sql(sql: str) -> dict:
+        """Run a long statement."""
+        return {}
+
+    bound(lookup)(name="张三")
+    bound(run_sql)(sql="SELECT " + "x" * 500)
+    private, clipped = audit_records(caplog)
+    assert private["argument_names"] == ["name"] and "arguments" not in private and "张三" not in json.dumps(private, ensure_ascii=False)
+    assert len(clipped["arguments"]["sql"]) == 203 and clipped["arguments"]["sql"].endswith("...")
+
+
+# ---- conventions ------------------------------------------------------------
+
+def test_well_formed_tools_have_no_problems():
+    assert problems([spec_of(whose_orders), spec_of(public_figures)]) == []
+
+
+def test_conventions_catch_the_usual_mistakes():
+    @tool(toolset="t")
+    def orders_of(user_id: str) -> dict:
+        """Orders of whichever user the model names."""
+        return {}
+
+    @tool(toolset="t", name="Bad-Name")
+    def bad_name() -> dict:
+        """A tool with a name that is not snake case."""
+        return {}
+
+    @tool(toolset="t")
+    def undocumented() -> dict:
+        return {}
+
+    @tool(toolset="t")
+    def untyped(region) -> dict:
+        """A parameter without a type gets no validation."""
+        return {}
+
+    @tool(toolset="t")
+    def anything(**kwargs) -> dict:
+        """Parameters the model cannot see."""
+        return {}
+
+    @tool(toolset="t", max_rows=5000)
+    def too_many() -> dict:
+        """More rows than any tool may return."""
+        return {}
+
+    def only(fn):
+        return " | ".join(problems([spec_of(fn)]))
+
+    assert "let the model choose whose data" in only(orders_of)
+    assert "lower_snake_case" in only(bad_name)
+    assert "needs a description" in only(undocumented)
+    assert "needs a type annotation" in only(untyped)
+    assert "hides the parameters" in only(anything)
+    assert "max_rows must be between" in only(too_many)
+    assert "more than one tool" in " | ".join(problems([spec_of(public_figures), spec_of(public_figures)]))
+
+
+def test_register_refuses_tools_that_break_a_convention():
+    @tool(toolset="t")
+    def orders_of(username: str) -> dict:
+        """Orders of whichever user the model names."""
+        return {}
+
+    with pytest.raises(ConventionError, match="username"):
+        register(MCPServer("x"), [orders_of], toolsets={"t"}, identity=as_alice)
+    with pytest.raises(ConventionError, match="not declared with @tool"):
+        register(MCPServer("x"), [len], toolsets={"t"}, identity=as_alice)
+
+
+# ---- through the MCP SDK ----------------------------------------------------
+
+@tool(toolset="other")
+def not_enabled() -> dict:
+    """A tool of a toolset this server does not serve."""
+    return {}
+
+
+def served():
+    mcp = MCPServer("x")
+    names = register(mcp, [whose_orders, public_figures, not_enabled], toolsets={"t"}, identity=as_alice)
+    return mcp, names
+
+
+def test_only_enabled_toolsets_are_served_and_every_tool_is_read_only():
+    mcp, names = served()
+    tools = asyncio.run(mcp.list_tools())
+    assert names == ["whose_orders", "public_figures"] == [t.name for t in tools]
+    for t in tools:
+        hint = getattr(t.annotations, "read_only_hint", None)
+        if hint is None:
+            hint = getattr(t.annotations, "readOnlyHint", None)
+        assert hint is True
+        assert t.description
+
+
+def test_the_schema_shown_to_the_model_has_no_caller():
+    mcp, _ = served()
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    schema = getattr(tools["whose_orders"], "input_schema", None) or tools["whose_orders"].inputSchema
+    assert list(schema["properties"]) == ["top_n"]
+    assert schema["properties"]["top_n"]["maximum"] == 100
+
+
+def test_arguments_are_validated_before_the_tool_runs():
+    mcp, _ = served()
+    with pytest.raises(ToolError, match="pattern"):
+        asyncio.run(mcp.call_tool("public_figures", {"month": "2026-13"}))
+    with pytest.raises(ToolError, match="less than or equal to 100"):
+        asyncio.run(mcp.call_tool("whose_orders", {"top_n": 1000}))
+
+
+def test_the_model_cannot_pass_itself_off_as_someone_else():
+    # Through the SDK an argument named like the caller parameter is dropped ...
+    mcp, _ = served()
+    res = asyncio.run(mcp.call_tool("whose_orders", {"caller": {"user_id": "bob"}, "top_n": 1}))
+    assert json.loads(res.content[0].text)["user"] == "alice"
+    # ... and the framework refuses it on its own, should it ever get that far.
+    with pytest.raises(ToolError, match="^invalid_input: unknown argument"):
+        bound(whose_orders)(caller=Caller("bob"), top_n=1)

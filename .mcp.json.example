@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "redshift-mcp-skeleton": {
+      "command": "uv",
+      "args": ["run", "--directory", "/absolute/path/to/redshift-mcp-skeleton", "redshift-mcp-skeleton"],
+      "env": {
+        "REDSHIFT_MCP_WORKGROUP": "<your-serverless-workgroup>",
+        "REDSHIFT_MCP_DATABASE": "<your-database>",
+        "REDSHIFT_MCP_ROLE_ARN": "arn:<partition>:iam::<account-id>:role/<read-only-role>",
+        "REDSHIFT_MCP_REGION": "<aws-region>",
+        "REDSHIFT_MCP_TOOLSETS": "explore"
+      }
+    }
+  }
+}

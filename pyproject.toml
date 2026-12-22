@@ -1,0 +1,29 @@
+[project]
+name = "redshift-mcp-skeleton"
+version = "0.2.0"
+description = "Framework skeleton for read-only data MCP servers, with Amazon Redshift (Data API) building blocks"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "boto3>=1.45.3",
+    "mcp>=2,<3",
+    "pydantic>=2",
+]
+
+[project.scripts]
+redshift-mcp-skeleton = "redshift_mcp_skeleton.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+# Only for examples/agents/strands_agent.py; the server itself does not need it.
+agents = ["strands-agents>=1.70,<2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/redshift_mcp_skeleton"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
