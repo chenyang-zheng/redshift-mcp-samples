@@ -132,7 +132,7 @@ flowchart TB
 
 ## 怎么写一个工具
 
-在 `tools/` 下的某个模块里写一个函数，加 `@tool`，并把它列入该模块的 `TOOLS`。
+写一个函数，加 `@tool`，并把它列入所在模块的 `TOOLS`。写在你自己的项目里时，用“写自己的入口”一节的办法接入，并把下面的 `..core`、`..redshift` 换成 `redshift_mcp_skeleton.core`、`redshift_mcp_skeleton.redshift`。
 
 ```python
 from ..core import Caller, Result, tool
@@ -192,13 +192,13 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 | 本机 stdio，一人一个进程 | 环境变量 `REDSHIFT_MCP_CALLER_ID`，由 MCP 客户端配置写入，模型改不了 | 已包含 |
 | 多人共用的远程服务 | 逐个请求校验凭证（例如网关转发的令牌），用校验过的声明生成 `Caller` | 未包含，见“没有包含的部分” |
 
-身份来源就是一个返回 `Caller` 或 `None` 的函数，在 `server.py` 的 `build()` 里传给 `register`。换身份来源不需要改任何工具。
+身份来源就是一个返回 `Caller` 或 `None` 的函数，作为 `identity` 传给 `server.main`（见“写自己的入口”）。换身份来源不需要改任何工具。
 
 拿不到身份时，声明了 `Caller` 参数的工具直接拒绝，工具函数不会执行。没有声明 `Caller` 参数的工具不受影响。
 
 ## 对所有工具生效的检查
 
-谁能用哪个工具、每分钟最多调几次，这类规则写成一个函数，作为 `before` 传给 `register`。它在确定调用者之后、执行工具之前运行，对每个工具都生效，不会漏掉某一个。
+谁能用哪个工具、每分钟最多调几次，这类规则写成一个函数，作为 `before` 传给 `server.main`（见“写自己的入口”）。它在确定调用者之后、执行工具之前运行，对每个工具都生效，不会漏掉某一个。
 
 ```python
 def only_analysts(spec, caller, arguments):
@@ -332,7 +332,39 @@ export REDSHIFT_MCP_TOOLSETS=examples
 
 分成两个服务运行时，还要使用不同的数据库角色：如果 `explore` 那个服务的角色也能读按用户过滤的视图，限制同样会失效。
 
-加工具集：在 `tools/` 下新建模块，提供 `TOOLS` 和 `INSTRUCTIONS`，再登记到 `server.py` 的 `TOOLSETS`。
+### 写自己的入口
+
+加自己的工具不需要改 `src/`。在你的项目里写一个模块，提供 `TOOLS`（工具函数列表）和 `INSTRUCTIONS`（给模型的用法说明），再写一个入口：
+
+```python
+# my_server.py
+from redshift_mcp_skeleton import server
+from redshift_mcp_skeleton.core import NotAllowed
+
+import sales  # 你的模块：TOOLS 和 INSTRUCTIONS
+
+def only_managers(spec, caller, arguments):
+    if caller is None or not caller.user_id.startswith("mgr_"):
+        raise NotAllowed("managers only")
+
+server.main(
+    toolsets={"sales": sales},
+    before=only_managers,
+    data_rules="Amounts are in EUR. Never average a ratio.",
+)
+```
+
+客户端配置里把启动命令换成 `python my_server.py`。能替换的部分：
+
+| 参数 | 作用 | 不传时 |
+|---|---|---|
+| `toolsets` | 可用的工具集。`REDSHIFT_MCP_TOOLSETS` 从中挑选，没设就全部启用 | 自带的工具集，默认启用 `explore` |
+| `identity` | 当前调用替谁查 | 读 `REDSHIFT_MCP_CALLER_ID` |
+| `before` | 对所有工具生效的检查 | 无 |
+| `translators` | 把你自己数据源的异常归入五类错误 | 只处理 AWS 错误 |
+| `data_rules` | 告诉模型你的数据规则，如单位和口径 | 示例数据的规则 |
+
+想保留自带的工具集，写成 `toolsets={"explore": explore, "sales": sales}`，其中 `explore` 来自 `redshift_mcp_skeleton.tools`。连接配置始终从进程的环境变量读取，不能作为参数传入。
 
 `explore` 的三个工具：
 

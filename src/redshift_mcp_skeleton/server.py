@@ -4,9 +4,15 @@
     redshift/  optional building blocks to get data out of Amazon Redshift
     tools/     toolsets; REDSHIFT_MCP_TOOLSETS picks the ones this process serves
 
-To add a tool, write a function with @tool in a module under tools/ and list
-it in that module's TOOLS. To add a toolset, add a module and name it in
-TOOLSETS below. There is deliberately no tool that writes, refreshes or
+To serve your own tools, leave this file alone and write an entry point that
+calls `main` with the parts you want to replace (see build):
+
+    from redshift_mcp_skeleton import server
+    import sales                      # a module with TOOLS and INSTRUCTIONS
+
+    server.main(toolsets={"sales": sales}, data_rules="Amounts are in EUR.")
+
+There is deliberately no tool that writes, refreshes or
 administers anything; keep those operations out of a model's reach.
 """
 
@@ -15,18 +21,26 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from typing import Mapping
+from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence
 
 from mcp.server.mcpserver import MCPServer
 
-from .core import ConventionError, SetupRequired, env_identity, register
+from .core import Before, ConventionError, Identity, SetupRequired, Translator, env_identity, register
 from .redshift import translate_aws_error
 from .tools import examples, explore
 
 SERVER_NAME = "redshift-mcp-skeleton"
 ENV_TOOLSETS = "REDSHIFT_MCP_TOOLSETS"
 
-TOOLSETS = {"explore": explore, "examples": examples}
+
+class Toolset(Protocol):
+    """A module (or any object) with these two names."""
+
+    TOOLS: Sequence[Callable[..., Any]]  # functions declared with @tool
+    INSTRUCTIONS: str  # what the model should know to use them
+
+
+TOOLSETS: Mapping[str, Toolset] = {"explore": explore, "examples": examples}
 DEFAULT_TOOLSETS = ("explore",)
 
 # The model reads the instructions once per session. This first part is about
@@ -60,39 +74,60 @@ Rules of the data (example - replace with the rules of your own data):
 """
 
 
-def enabled_toolsets(env: Mapping[str, str] | None = None) -> list[str]:
-    env = os.environ if env is None else env
+def enabled_toolsets(env: Mapping[str, str], toolsets: Mapping[str, Toolset], default: Iterable[str]) -> list[str]:
     raw = (env.get(ENV_TOOLSETS) or "").strip()
-    names = [n.strip() for n in raw.split(",") if n.strip()] if raw else list(DEFAULT_TOOLSETS)
-    unknown = sorted(set(names) - set(TOOLSETS))
+    names = [n.strip() for n in raw.split(",") if n.strip()] if raw else list(default)
+    unknown = sorted(set(names) - set(toolsets))
     if unknown:
-        raise SetupRequired(f"{ENV_TOOLSETS} names unknown toolset(s) {unknown}. Available: {sorted(TOOLSETS)}")
+        raise SetupRequired(f"{ENV_TOOLSETS} names unknown toolset(s) {unknown}. Available: {sorted(toolsets)}")
     return list(dict.fromkeys(names))
 
 
-def instructions(toolsets: list[str]) -> str:
-    return "\n".join([ABOUT, *(TOOLSETS[name].INSTRUCTIONS for name in toolsets), DATA_RULES])
+def build(
+    env: Mapping[str, str] | None = None,
+    *,
+    toolsets: Mapping[str, Toolset] | None = None,
+    identity: Identity | None = None,
+    before: Before | None = None,
+    translators: Iterable[Translator] = (),
+    data_rules: str = DATA_RULES,
+) -> MCPServer:
+    """Put a server together. Every part has a default; pass the ones you want to replace.
 
-
-def build(env: Mapping[str, str] | None = None) -> MCPServer:
-    """The server for the toolsets and the caller identity this environment configures."""
-    toolsets = enabled_toolsets(env)
-    mcp = MCPServer(SERVER_NAME, instructions=instructions(toolsets), log_level="WARNING")
+    env          where REDSHIFT_MCP_TOOLSETS and REDSHIFT_MCP_CALLER_ID are read from,
+                 by default the process environment. The connection settings are not
+                 taken from here: default_api() always reads the process environment.
+    toolsets     name -> toolset, instead of the built-in ones. REDSHIFT_MCP_TOOLSETS
+                 picks from them; unset, all of them are served.
+    identity     who a call is made for; by default REDSHIFT_MCP_CALLER_ID
+    before       a check that runs before every tool; by default none
+    translators  sort the exceptions of your own data source into failure
+                 categories; asked before the built-in one for AWS errors
+    data_rules   what the model has to know about your data
+    """
+    env = os.environ if env is None else env
+    default = DEFAULT_TOOLSETS if toolsets is None else toolsets
+    toolsets = TOOLSETS if toolsets is None else toolsets
+    enabled = enabled_toolsets(env, toolsets, default)
+    instructions = "\n".join([ABOUT, *(toolsets[name].INSTRUCTIONS for name in enabled), data_rules])
+    mcp = MCPServer(SERVER_NAME, instructions=instructions, log_level="WARNING")
     register(
         mcp,
-        [fn for module in TOOLSETS.values() for fn in module.TOOLS],
-        toolsets=toolsets,
-        identity=env_identity(env),
-        translators=[translate_aws_error],
+        [fn for toolset in toolsets.values() for fn in toolset.TOOLS],
+        toolsets=enabled,
+        identity=identity or env_identity(env),
+        before=before,
+        translators=[*translators, translate_aws_error],
     )
     return mcp
 
 
-def main() -> None:
+def main(**parts: Any) -> None:
+    """Run a server over stdio. Takes the same keyword arguments as build."""
     # stdout carries the MCP protocol, so logs (and audit records) go to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     try:
-        mcp = build()
+        mcp = build(**parts)
     except (SetupRequired, ConventionError) as e:
         sys.exit(f"{SERVER_NAME}: {e}")
     mcp.run()
