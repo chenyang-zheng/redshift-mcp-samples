@@ -10,7 +10,9 @@ read-only:
                        SELECT on the schemas you chose to expose
 
 Layer 3 is the real security boundary. This guard exists to fail early with a
-clear message, and it fails closed: anything it cannot parse is rejected.
+clear message, and it fails closed: anything it cannot parse is rejected. Its
+lists of denied words can never be complete, so do not rely on it to keep one
+user's data from another where a model writes the SQL.
 """
 
 from __future__ import annotations
@@ -39,7 +41,10 @@ _DENIED_FUNCTIONS = {
 }
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
-_DOLLAR_TAG = re.compile(r"\$[A-Za-z_]*\$")
+_LINE_END = re.compile(r"[\r\n]")
+_DOLLAR_TAG = re.compile(r"\$(?:\w|[^\x00-\x7f])*\$")
+# A quoted identifier in the skeleton, and whether it is called as a function.
+_QUOTED = re.compile(r'""(\s*\()?')
 
 
 class GuardError(ValueError):
@@ -50,21 +55,28 @@ class GuardError(ValueError):
 class Statement:
     text: str      # the statement as written, without the trailing semicolon
     skeleton: str  # same, with comments and quoted content blanked out
+    quoted: tuple[str, ...] = ()  # the quoted identifiers, in order
 
     @property
     def words(self) -> list[str]:
         return [w.upper() for w in _WORD.findall(self.skeleton)]
 
+    @property
+    def quoted_calls(self) -> list[str]:
+        """Quoted names used as functions: "set_config"(...) calls set_config."""
+        return [name.upper() for name, m in zip(self.quoted, _QUOTED.finditer(self.skeleton)) if m.group(1)]
+
 
 def scan(sql: str) -> list[Statement]:
     """Split SQL into statements, tracking comments, strings and identifiers.
 
-    Semicolons inside string literals, quoted identifiers, dollar-quoted
-    strings and comments do not split. Unterminated constructs raise.
+    Semicolons inside string literals, quoted identifiers and comments do not
+    split. Unterminated constructs and dollar-quoted strings raise.
     """
     out: list[Statement] = []
     text: list[str] = []
     skel: list[str] = []
+    quoted: list[str] = []
     i, n = 0, len(sql)
     has_code = False  # comments before a statement's first token are not part of it
 
@@ -72,9 +84,10 @@ def scan(sql: str) -> list[Statement]:
         nonlocal has_code
         t, s = "".join(text).strip(), "".join(skel)
         if s.strip():  # comment-only / empty statements are dropped
-            out.append(Statement(t, s))
+            out.append(Statement(t, s, tuple(quoted)))
         text.clear()
         skel.clear()
+        quoted.clear()
         has_code = False
 
     while i < n:
@@ -82,8 +95,8 @@ def scan(sql: str) -> list[Statement]:
         two = sql[i : i + 2]
 
         if two == "--":
-            j = sql.find("\n", i)
-            j = n if j < 0 else j
+            end = _LINE_END.search(sql, i)  # a lone \r ends the comment as well
+            j = end.start() if end else n
             if has_code:
                 text.append(sql[i:j])
             skel.append(" ")
@@ -145,18 +158,13 @@ def scan(sql: str) -> list[Statement]:
                     j += 1
             text.append(sql[i:j])
             skel.append('""')
+            quoted.append(sql[i + 1 : j - 1])
             has_code = True
             i = j
-        elif ch == "$" and (m := _DOLLAR_TAG.match(sql, i)):
-            tag = m.group(0)
-            end = sql.find(tag, m.end())
-            if end < 0:
-                raise GuardError("Unterminated dollar-quoted string")
-            j = end + len(tag)
-            text.append(sql[i:j])
-            skel.append("''")
-            has_code = True
-            i = j
+        elif ch == "$" and _DOLLAR_TAG.match(sql, i):
+            # $$ opens a string, but `a$$` is also a legal column name. Refuse
+            # rather than guess where Redshift sees text and where it sees code.
+            raise GuardError("Dollar-quoted text ($$...$$) is not supported; use single quotes")
         elif ch == ";":
             flush()
             i += 1
@@ -199,7 +207,7 @@ def check_read_only(sql: str) -> str:
             'If this is a column or table name, wrap it in double quotes.'
         )
 
-    funcs = sorted(set(words) & _DENIED_FUNCTIONS)
+    funcs = sorted({*words, *stmt.quoted_calls} & _DENIED_FUNCTIONS)
     if funcs:
         raise GuardError(f"Function not allowed in a read-only query: {', '.join(funcs)}")
 

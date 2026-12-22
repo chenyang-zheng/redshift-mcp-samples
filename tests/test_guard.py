@@ -19,7 +19,10 @@ from redshift_mcp_skeleton.redshift.guard import GuardError, check_read_only, re
         "SELECT CASE WHEN a > 1 THEN 'x' ELSE 'y' END FROM t",
         "SELECT REPLACE(name, 'a', 'b') FROM t",
         "SELECT 'it''s' AS s",
-        "SELECT $$ ; DROP TABLE x $$ AS s",
+        'SELECT "set_config" FROM t',  # a column, not a call
+        'SELECT "my_function"(x) FROM t',
+        "SELECT a$b FROM t",
+        "SELECT 1 -- comment\r\nFROM t",
         "SELECT * FROM t WHERE region = :region",
     ],
 )
@@ -59,11 +62,39 @@ def test_allows_read_only(sql):
         "SELECT 'unterminated",
         "SELECT 1 /* unterminated",
         'SELECT "unterminated',
-        "SELECT $tag$ unterminated",
         r"SELECT 'a\'; DROP TABLE t; --'",
     ],
 )
 def test_rejects(sql):
+    with pytest.raises(GuardError):
+        check_read_only(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # set_config changes who row-level security thinks is asking, and a
+        # read-only transaction does not stop it.
+        '''SELECT "set_config"('app.user_id', 'u_x', true)''',
+        '''SELECT "SET_CONFIG" ('app.user_id', 'u_x', true)''',
+        '''SELECT "set_config" /* gap */ ('app.user_id', 'u_x', true)''',
+        '''SELECT pg_catalog."set_config"('app.user_id', 'u_x', true)''',
+        '''SELECT "a", "set_config"('app.user_id', 'u_x', true)''',
+        # $$ inside a name, used to hide what stands between two of them
+        "SELECT 1 AS a$$, set_config('app.user_id', 'u_x', true) AS b$$",
+        "SELECT 1 AS a$$ INTO t$$",
+        "SELECT 1 AS a$$; COMMIT; DROP TABLE b$$",
+        # dollar tags the scanner could take for something else
+        "SELECT $a1$ ' $a1$, set_config('app.user_id', 'u_x', true), $a1$ ' $a1$",
+        "SELECT $\u20ac$ ' $\u20ac$, set_config('app.user_id', 'u_x', true), $\u20ac$ ' $\u20ac$",
+        "SELECT $$ plain text $$ AS s",
+        # a carriage return ends a comment
+        "SELECT 1 --\r, set_config('app.user_id', 'u_x', true)",
+        "SELECT 1 AS a --\rINTO new_table",
+    ],
+)
+def test_attempts_to_get_past_the_guard(sql):
+    """Found another way through? Add it here first, then fix the guard."""
     with pytest.raises(GuardError):
         check_read_only(sql)
 
