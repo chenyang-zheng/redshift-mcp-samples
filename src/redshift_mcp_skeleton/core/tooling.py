@@ -69,6 +69,8 @@ def tool(
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Declare a function as a tool. It stays an ordinary, directly callable function.
 
+    Put it on top: other decorators go below @tool, or they would not take effect.
+
     toolset      the group it belongs to; a deployment enables toolsets, not single tools
     max_rows     most rows one call may return (at most HARD_MAX_ROWS)
     name         tool name shown to the model; defaults to the function name
@@ -97,6 +99,11 @@ def spec_of(fn: Callable[..., Any]) -> ToolSpec:
     spec = getattr(fn, "__tool_spec__", None)
     if spec is None:
         raise ConventionError(f"{getattr(fn, '__name__', fn)!r} is not declared with @tool")
+    if spec.fn is not fn:
+        # functools.wraps copies the spec onto the wrapper, but the spec still
+        # points at the inner function: the server would run the tool without
+        # the wrapper, for example without its permission check.
+        raise ConventionError(f"{spec.name!r} has a decorator above @tool, which would be skipped; put @tool on top")
     return spec
 
 

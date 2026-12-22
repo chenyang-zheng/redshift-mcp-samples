@@ -1,6 +1,7 @@
 """The framework core: contract, caller injection, envelope, failure categories, audit, conventions."""
 
 import asyncio
+import functools
 import inspect
 import json
 import logging
@@ -330,6 +331,36 @@ def test_a_caller_cannot_hide_inside_a_parameter_model():
     with pytest.raises(CallerFromModel):
         class Request(BaseModel):
             on_behalf_of: Caller
+
+
+def admins_only(fn):
+    @functools.wraps(fn)
+    def refuse(*args, **kwargs):
+        raise NotAllowed("admins only")
+
+    return refuse
+
+
+def test_a_decorator_above_tool_is_refused_because_the_server_would_skip_it():
+    @admins_only
+    @tool(toolset="t")
+    def secret_total() -> dict:
+        """A figure only administrators may see."""
+        return {"secret": 42}
+
+    with pytest.raises(ConventionError, match="put @tool on top"):
+        register(MCPServer("x"), [secret_total], toolsets={"t"}, identity=as_alice)
+
+
+def test_a_decorator_below_tool_takes_effect():
+    @tool(toolset="t")
+    @admins_only
+    def secret_total() -> dict:
+        """A figure only administrators may see."""
+        return {"secret": 42}
+
+    with pytest.raises(ToolError, match="^not_allowed: admins only"):
+        bound(secret_total)()
 
 
 def test_register_refuses_tools_that_break_a_convention():
