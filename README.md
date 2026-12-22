@@ -223,14 +223,16 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 | 类别 | 含义 | 模型该做什么 | 例子 |
 |---|---|---|---|
 | `invalid_input` | 参数不对 | 改参数重试 | `invalid_input: start_month 2026-05 is after end_month 2026-01` |
-| `not_allowed` | 当前用户无权查看 | 告诉用户，不重试 | `not_allowed: ERROR: permission denied for schema dwd` |
+| `not_allowed` | 当前用户无权查看 | 告诉用户，不重试 | `not_allowed: the database does not let this server read that data` |
 | `try_again_later` | 暂时性故障 | 稍后重试 | 语句超时、被限流 |
 | `setup_required` | 需要运维修复配置 | 告诉用户要修什么 | 凭证过期、缺少环境变量 |
 | `internal` | 缺陷或未预料的失败 | 把编号告诉用户 | `internal: unexpected failure, reference 3fa1c2d4. Details are in the server log.` |
 
 `internal` 类的原始错误不会返回给模型，只按编号写进服务端日志。固定工具的 SQL 执行失败属于这一类；模型自己写的 SQL 执行失败则归入 `invalid_input`，并带上数据库的报错，方便模型改正。
 
-工具函数里直接抛出 `core.errors` 里对应的异常即可，`ValueError` 视为 `invalid_input`。来自其他库的异常可以通过翻译函数归类，`redshift/data_api.py` 的 `translate_aws_error` 是一个例子。
+数据库拒绝访问时，固定工具只返回一句中性的话，数据库原文（含对象名）写进服务端日志，编号记在审计记录的 `reference` 里。`explore` 的工具返回原文，因为 SQL 或表名本来就是模型写的。
+
+工具函数里直接抛出 `core.errors` 里对应的异常即可，例如参数不对时抛 `InvalidInput`。其他异常都归入 `internal`，包括 `ValueError`：很多库也会抛它，原文可能含内部地址。只想让运维看到的内容放进 `detail`，如 `NotAllowed("...", detail=原文)`。来自其他库的异常可以通过翻译函数归类，`redshift/data_api.py` 的 `translate_aws_error` 是一个例子。
 
 ## 审计记录
 
@@ -242,6 +244,7 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 
 - 结果数据从不进入审计记录。
 - 参数值默认记录，超过 200 个字符的截断。参数可能含自由文本或个人信息的工具，设 `@tool(log_args=False)`，这时只记录参数名。
+- `log_args` 只管审计记录。数据库报错可能引用参数值，这类原文会进服务端日志，所以要限制谁能读服务端日志。
 - 要把记录送到自己的审计系统，给这个日志器加一个处理器即可。
 
 ## 工具集

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ..core import HARD_MAX_ROWS, InvalidInput, Result, tool
+from ..core import HARD_MAX_ROWS, InvalidInput, NotAllowed, Result, tool
 from ..redshift import PermissionDenied, QueryError, QueryTimeout, catalog, default_api
 
 INSTRUCTIONS = """\
@@ -22,11 +22,13 @@ Exploring the database:
 
 
 def _sql_from_model(run: Callable[[], Any]) -> Any:
-    """Here the model wrote the SQL (or the table name), so a SQL error is its to correct."""
+    """Here the model wrote the SQL (or the table name), so it may read the database's own error text."""
     try:
         return run()
-    except (PermissionDenied, QueryTimeout):
+    except QueryTimeout:
         raise
+    except PermissionDenied as e:
+        raise NotAllowed(e.detail) from None
     except QueryError as e:
         raise InvalidInput(str(e)) from None
 

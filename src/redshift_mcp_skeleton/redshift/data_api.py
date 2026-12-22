@@ -35,6 +35,9 @@ STATEMENT_NAME = "redshift-mcp"
 # Session context variables: 'namespace.name', lower case.
 _SESSION_VAR = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
 
+# Only at the start: an error may quote these words from the SQL or the data.
+_PERMISSION_DENIED = re.compile(r"\s*(ERROR:\s*)?permission denied", re.IGNORECASE)
+
 
 class QueryError(ToolFailure):
     """The statement reached Redshift and failed there.
@@ -45,8 +48,8 @@ class QueryError(ToolFailure):
     model can read the error and correct its SQL (see tools/explore.py).
     """
 
-    def __init__(self, message: str, statement_id: str | None = None):
-        super().__init__(message)
+    def __init__(self, message: str, statement_id: str | None = None, *, detail: str | None = None):
+        super().__init__(message, detail=detail)
         self.statement_id = statement_id
 
 
@@ -55,7 +58,11 @@ class QueryTimeout(QueryError):
 
 
 class PermissionDenied(QueryError):
-    """The database refused: the signed-in database user may not read this."""
+    """The database refused: the signed-in database user may not read this.
+
+    The database's text names the object, which is news to the user of a
+    fixed tool, so it travels as `detail`.
+    """
 
     category = "not_allowed"
 
@@ -136,8 +143,9 @@ class DataApi:
                 return desc
             if status in _TERMINAL:
                 message = _error_of(desc)
-                kind = PermissionDenied if "permission denied" in message.lower() else QueryError
-                raise kind(message, statement_id)
+                if _PERMISSION_DENIED.match(message):
+                    raise PermissionDenied("the database does not let this server read that data", statement_id, detail=message)
+                raise QueryError(message, statement_id)
             if time.monotonic() >= deadline:
                 try:
                     self.client.cancel_statement(Id=statement_id)

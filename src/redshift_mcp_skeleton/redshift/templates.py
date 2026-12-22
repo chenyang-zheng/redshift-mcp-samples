@@ -8,7 +8,9 @@ server, so a value can never change the shape of the statement.
     api.read_only(SQL.get("top_customers"), {"top_n": 10})
 
 Every template is checked when it is first loaded: it has to be a single
-read-only statement. `placeholders(name)` lists the parameters it expects.
+read-only statement. A missing or refused template is a defect of the server,
+so it raises ValueError (an internal failure). `placeholders(name)` lists the
+parameters a template expects.
 The check reads a placeholder like any other word, so one named after a
 keyword it denies (`:start`, `:set`, ...) is refused; name it `:start_date`.
 """
@@ -46,7 +48,11 @@ class SqlTemplates:
             path = self.directory / f"{name}.sql"
             if not path.is_file():
                 raise ValueError(f"No SQL template named {name!r} in {self.directory}")
-            sql = guard.check_read_only(path.read_text(encoding="utf-8"))
+            try:
+                sql = guard.check_read_only(path.read_text(encoding="utf-8"))
+            except guard.GuardError as e:
+                # The author's mistake, not the model's: do not blame the arguments.
+                raise ValueError(f"SQL template {name!r}: {e}") from None
             # Placeholders are looked for outside string literals and comments.
             used = frozenset(_PLACEHOLDER.findall(guard.scan(sql)[0].skeleton))
             self._loaded[name] = (sql, used)

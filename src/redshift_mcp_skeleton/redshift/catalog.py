@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ..core.errors import InvalidInput
 from ..core.result import jsonable
 from .data_api import DataApi
 
@@ -34,7 +35,7 @@ def list_tables(api: DataApi, schema: str | None = None, max_rows: int = 1000) -
     schema_filter = ""
     if schema:
         if not _SCHEMA_NAME.match(schema):
-            raise ValueError(f"Not a valid schema name: {schema!r}")
+            raise InvalidInput(f"Not a valid schema name: {schema!r}")
         # Safe to inline: the pattern above admits no quote or space.
         schema_filter = f"\n  AND n.nspname = '{schema.lower()}'"
     result = api.read_only(_LIST_TABLES.format(schema_filter=schema_filter), max_rows=max_rows)
@@ -46,7 +47,7 @@ def list_tables(api: DataApi, schema: str | None = None, max_rows: int = 1000) -
 
 def describe_table(api: DataApi, name: str) -> dict:
     if not _TABLE_NAME.match(name):
-        raise ValueError(f"Not a valid table name: {name!r}. Use 'table' or 'schema.table'.")
+        raise InvalidInput(f"Not a valid table name: {name!r}. Use 'table' or 'schema.table'.")
     # The database decides whether this user may read the table; a table it
     # may not read fails here with "permission denied", like any query would.
     result = api.read_only(f"SELECT * FROM {name} LIMIT {SAMPLE_ROWS}", max_rows=SAMPLE_ROWS)

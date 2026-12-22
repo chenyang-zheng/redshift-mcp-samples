@@ -162,7 +162,6 @@ def test_a_dict_passes_through_json_safe():
     "error, text",
     [
         (InvalidInput("month must be YYYY-MM"), "invalid_input: month must be YYYY-MM"),
-        (ValueError("bad name"), "invalid_input: bad name"),
         (NotAllowed("not your region"), "not_allowed: not your region"),
         (TryAgainLater("busy"), "try_again_later: busy"),
         (SetupRequired("set REDSHIFT_MCP_DATABASE"), "setup_required: set REDSHIFT_MCP_DATABASE"),
@@ -180,7 +179,8 @@ def test_expected_failures_reach_the_model_with_their_category(error, text, capl
     assert audit_records(caplog)[-1]["outcome"] == text.split(":")[0]
 
 
-@pytest.mark.parametrize("error", [RuntimeError("table dwd.secret_salary missing"), ToolFailure("password=hunter2"), KeyError("x")])
+@pytest.mark.parametrize("error", [RuntimeError("table dwd.secret_salary missing"), ToolFailure("password=hunter2"), KeyError("x"),
+                                   ValueError("/srv/secret_salary.sql not found")])
 def test_unexpected_failures_reveal_nothing_but_a_reference(error, caplog):
     @tool(toolset="t")
     def crashing() -> dict:
@@ -195,6 +195,19 @@ def test_unexpected_failures_reveal_nothing_but_a_reference(error, caplog):
     assert record["outcome"] == "internal" and record["reference"] in text
     # The details are in the server log, under the same reference.
     assert any(record["reference"] in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_detail_goes_to_the_server_log_and_not_to_the_model(caplog):
+    @tool(toolset="t")
+    def refused() -> dict:
+        """A tool whose source explains more than the user should know."""
+        raise NotAllowed("not your data", detail="permission denied for schema secret_salary")
+
+    with pytest.raises(ToolError) as caught:
+        bound(refused)()
+    assert str(caught.value) == "not_allowed: not your data"
+    reference = audit_records(caplog)[-1]["reference"]
+    assert any(reference in r.getMessage() and "secret_salary" in r.getMessage() for r in caplog.records if r.levelname == "WARNING")
 
 
 def test_returning_something_else_is_a_defect_of_the_tool():

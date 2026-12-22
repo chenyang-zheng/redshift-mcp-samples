@@ -14,7 +14,8 @@ The first four carry a message written for the model. The text of an
 and the details go to the server log under that id.
 
 Tool functions and data-access code raise these (or subclasses of them).
-A plain ValueError counts as invalid_input. Anything else is internal.
+Anything else is internal, a plain ValueError included: libraries raise it
+too, with text nobody wrote for the model.
 """
 
 from __future__ import annotations
@@ -27,9 +28,17 @@ log = logging.getLogger("redshift_mcp_skeleton")
 
 
 class ToolFailure(Exception):
-    """Base class. Raised directly, it is an internal failure."""
+    """Base class. Raised directly, it is an internal failure.
+
+    message  what the model reads (except for an internal failure)
+    detail   what only the operator should read; it goes to the server log
+    """
 
     category = "internal"
+
+    def __init__(self, message: str = "", *, detail: str | None = None):
+        super().__init__(message)
+        self.detail = detail
 
 
 class InvalidInput(ToolFailure):
@@ -54,18 +63,18 @@ Translator = Callable[[BaseException], "ToolFailure | None"]
 
 
 def classify(exc: BaseException, translators: Iterable[Translator] = ()) -> tuple[str, str, str | None]:
-    """(category, text for the model, reference id or None) for any exception."""
+    """(category, text for the model, reference id of the server log entry or None) for any exception."""
     failure: ToolFailure | None = exc if isinstance(exc, ToolFailure) else None
     if failure is None:
         for translate in translators:
             failure = translate(exc)
             if failure is not None:
                 break
-    if failure is None and isinstance(exc, ValueError):
-        failure = InvalidInput(str(exc))
-    if failure is not None and failure.category != "internal":
-        return failure.category, f"{failure.category}: {failure}", None
-
     ref = uuid.uuid4().hex[:8]
+    if failure is not None and failure.category != "internal":
+        if failure.detail:
+            log.warning("%s, ref %s: %s", failure.category, ref, failure.detail)
+        return failure.category, f"{failure.category}: {failure}", ref if failure.detail else None
+
     log.error("internal failure, ref %s", ref, exc_info=exc)
     return "internal", f"internal: unexpected failure, reference {ref}. Details are in the server log.", ref

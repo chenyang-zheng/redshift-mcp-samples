@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from ..core import Caller, Result, tool
+from ..core import Caller, InvalidInput, Result, tool
 from ..core.params import Month, TopN
 from ..redshift import SqlTemplates, default_api
 
@@ -42,7 +42,7 @@ def region_monthly_trend(region: Region, start_month: Month, end_month: Month) -
     One row per month from start_month to end_month (both YYYY-MM, inclusive).
     """
     if start_month > end_month:
-        raise ValueError(f"start_month {start_month} is after end_month {end_month}")
+        raise InvalidInput(f"start_month {start_month} is after end_month {end_month}")
     api = default_api()
     result = api.read_only(
         SQL.get("region_monthly_trend"),

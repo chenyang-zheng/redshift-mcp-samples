@@ -1,6 +1,6 @@
 import pytest
 
-from redshift_mcp_skeleton.redshift import GuardError, SqlTemplates
+from redshift_mcp_skeleton.redshift import SqlTemplates
 from redshift_mcp_skeleton.tools import examples
 
 
@@ -15,9 +15,9 @@ def test_template_is_loaded_checked_and_its_placeholders_listed(tmp_path):
     assert sql.placeholders("by_region") == {"region", "from_month"}  # not the comment, the literal or the ::cast
 
 
-def test_a_template_that_writes_is_refused(tmp_path):
+def test_a_template_that_writes_is_a_defect_not_a_bad_argument(tmp_path):
     (tmp_path / "bad.sql").write_text("DELETE FROM t WHERE region = :region", encoding="utf-8")
-    with pytest.raises(GuardError):
+    with pytest.raises(ValueError, match="'bad': Only SELECT"):  # not a ToolFailure, so internal
         SqlTemplates(tmp_path).get("bad")
 
 

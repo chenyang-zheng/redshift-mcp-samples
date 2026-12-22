@@ -3,7 +3,7 @@
 import pytest
 from fakes import FakeClient, cells, read_only_batch
 
-from redshift_mcp_skeleton.core import Caller, InvalidInput, Result
+from redshift_mcp_skeleton.core import Caller, InvalidInput, NotAllowed, Result
 from redshift_mcp_skeleton.core.conventions import problems
 from redshift_mcp_skeleton.core.tooling import spec_of
 from redshift_mcp_skeleton.redshift import DataApi, PermissionDenied, Settings
@@ -64,16 +64,18 @@ def test_a_sql_error_in_model_written_sql_is_the_models_to_correct(use):
         explore.describe_table("mart.nope")
 
 
-def test_a_refusal_by_the_database_stays_not_allowed(use):
+def test_a_refusal_names_the_object_only_where_the_model_wrote_the_sql(use):
     use(failing("ERROR: permission denied for schema dwd"))
-    with pytest.raises(PermissionDenied) as caught:
+    with pytest.raises(NotAllowed, match="permission denied for schema dwd"):
         explore.query("SELECT * FROM dwd.fact_service_order")
-    assert caught.value.category == "not_allowed"
+    with pytest.raises(PermissionDenied) as caught:
+        examples.top_customers_by_cost(Caller("u_east"))
+    assert "dwd" not in str(caught.value) and "dwd" in caught.value.detail
 
 
 def test_writes_never_reach_the_database(use):
     client = use(FakeClient())
-    with pytest.raises(ValueError, match="Only SELECT"):
+    with pytest.raises(InvalidInput, match="Only SELECT"):
         explore.query("DROP TABLE t")
     assert client.calls == []
 
@@ -96,7 +98,7 @@ def test_region_monthly_trend_binds_its_parameters_and_reports_as_of(use):
 
 def test_region_monthly_trend_rejects_a_reversed_range_before_any_call(use):
     client = use(FakeClient())
-    with pytest.raises(ValueError, match="after end_month"):
+    with pytest.raises(InvalidInput, match="after end_month"):
         examples.region_monthly_trend("华东", "2026-05", "2026-01")
     assert client.calls == []
 

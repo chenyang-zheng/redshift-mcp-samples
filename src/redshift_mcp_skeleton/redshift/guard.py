@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ..core.errors import InvalidInput
+
 MAX_SQL_CHARS = 100_000  # Data API limit is 100 KB per statement
 
 _ALLOWED_FIRST = {"SELECT", "WITH", "SHOW", "EXPLAIN"}
@@ -47,7 +49,7 @@ _DOLLAR_TAG = re.compile(r"\$(?:\w|[^\x00-\x7f])*\$")
 _QUOTED = re.compile(r'""(\s*\()?')
 
 
-class GuardError(ValueError):
+class GuardError(InvalidInput):
     """The SQL was rejected before being sent to Redshift."""
 
 

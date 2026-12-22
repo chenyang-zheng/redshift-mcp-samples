@@ -8,6 +8,9 @@ Argument values are part of the record by default, because "which customer
 did this user look up" is what an audit is for. A tool whose arguments may
 hold free text or personal data sets `log_args=False`; then only the
 argument names are recorded. Result rows are never recorded.
+
+`log_args` covers this record only. The server log also holds the details of
+failures, and a database error can quote a value, so restrict who reads it.
 """
 
 from __future__ import annotations

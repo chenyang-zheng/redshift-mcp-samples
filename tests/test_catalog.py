@@ -1,6 +1,7 @@
 import pytest
 from fakes import FakeClient, read_only_batch
 
+from redshift_mcp_skeleton.core import InvalidInput
 from redshift_mcp_skeleton.redshift import DataApi, Settings, catalog
 
 SETTINGS = Settings(workgroup="wg", database="db")
@@ -40,7 +41,7 @@ def test_list_tables_schema_filter_is_validated_and_lowercased():
 @pytest.mark.parametrize("bad", ["mart'; DROP TABLE x; --", "a.b", "mart ", "1abc", "ma-rt", "' OR '1'='1"])
 def test_list_tables_rejects_a_bad_schema_name_before_any_call(bad):
     client = listing([])
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInput):
         catalog.list_tables(api_with(client), bad)
     assert client.calls == []
 
@@ -69,6 +70,6 @@ def test_describe_table_returns_columns_types_and_sample():
 )
 def test_describe_table_rejects_anything_but_a_plain_name_before_any_call(bad):
     client = FakeClient()
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInput):
         catalog.describe_table(api_with(client), bad)
     assert client.calls == []

@@ -101,9 +101,17 @@ def test_failed_batch_reports_the_failing_substatement():
         {"Id": "b1:2", "Status": "FAILED", "Error": "ERROR: permission denied for schema dwd"},
         {"Id": "b1:3", "Status": "ABORTED"},
     ]}]
-    with pytest.raises(PermissionDenied, match="permission denied for schema dwd") as caught:
+    with pytest.raises(PermissionDenied) as caught:
         DataApi(SETTINGS, client=FakeClient(describe=describe)).read_only("SELECT 1")
-    assert caught.value.category == "not_allowed"
+    assert caught.value.category == "not_allowed" and "dwd" not in str(caught.value)
+    assert caught.value.detail == "ERROR: permission denied for schema dwd"
+
+
+def test_an_error_that_only_quotes_permission_denied_is_an_ordinary_error():
+    error = 'ERROR: invalid input syntax for integer: "permission denied"'
+    with pytest.raises(QueryError) as caught:
+        DataApi(SETTINGS, client=FakeClient(describe=[{"Status": "FAILED", "Error": error}])).read_only("SELECT 1")
+    assert caught.value.category == "internal"
 
 
 def test_timeout_cancels_the_statement():

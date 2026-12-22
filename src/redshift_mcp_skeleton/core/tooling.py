@@ -77,7 +77,7 @@ def tool(
     max_rows     most rows one call may return (at most HARD_MAX_ROWS)
     name         tool name shown to the model; defaults to the function name
     description  text shown to the model; defaults to the docstring
-    log_args     False keeps argument values out of the audit record
+    log_args     False keeps argument values out of the audit record (not out of error details in the server log)
     free_sql     True when the tool runs SQL the model wrote; such a tool cannot be
                  served together with tools that take a Caller (see conventions.py)
     """
