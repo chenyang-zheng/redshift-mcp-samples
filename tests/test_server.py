@@ -108,6 +108,12 @@ def test_own_toolsets_replace_the_built_in_ones_and_the_environment_picks():
         names({"REDSHIFT_MCP_TOOLSETS": "explore"})
 
 
+@pytest.mark.parametrize("env", [{}, {"REDSHIFT_MCP_TOOLSETS": "stock"}], ids=["enabled", "not enabled"])
+def test_a_tool_listed_under_another_toolset_is_reported_at_start_up(env):
+    with pytest.raises(ConventionError, match="'my_sales' is declared for toolset 'sales' but listed in 'sale'"):
+        server.build(env, toolsets={"sale": SALES, "stock": STOCK})
+
+
 def test_identity_check_translator_and_data_rules_are_passed_in():
     def before(spec, caller, arguments):
         if spec.name == "my_sales" and caller.user_id != "alice":

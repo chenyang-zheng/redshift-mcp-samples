@@ -42,6 +42,11 @@ class Caller:
     # identity sources that have them.
     claims: Mapping[str, str] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # For example Caller(claims.get("sub")) when the token has no such claim.
+        if not isinstance(self.user_id, str) or not self.user_id.strip():
+            raise ValueError(f"a Caller needs a user_id, got {self.user_id!r}")
+
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
         # The MCP SDK uses pydantic to build tool arguments from what the model
@@ -51,8 +56,9 @@ class Caller:
         raise CallerFromModel("a Caller cannot be built from tool arguments")
 
 
-# An identity source: called once per tool call, returns the Caller of that
-# call or None when there is none.
+# An identity source: an ordinary (not async) function, called for every tool
+# call before the tool runs. It returns the Caller of that call, or None when
+# there is none, and raises when it cannot tell. Any other value refuses the call.
 Identity = Callable[[], "Caller | None"]
 
 

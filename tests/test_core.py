@@ -99,6 +99,30 @@ def test_env_identity():
         env_identity({ENV_CALLER_ID: "alice'; DROP TABLE x"})()
 
 
+async def async_identity():
+    return ALICE
+
+
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
+@pytest.mark.parametrize(
+    "identity", [lambda: "alice", lambda: {"user_id": "alice"}, async_identity, lambda: Caller(None), lambda: Caller(" ")],
+    ids=["string", "dict", "async", "no user id", "blank user id"],
+)
+def test_an_identity_source_that_returns_no_proper_caller_stops_the_call(identity, caplog):
+    ran = []
+
+    @tool(toolset="t")
+    def report() -> dict:
+        """A tool that must not run."""
+        ran.append(1)
+        return {}
+
+    with pytest.raises(ToolError, match="^internal: "):
+        bound(report, identity=identity)()
+    record = audit_records(caplog)[-1]
+    assert ran == [] and (record["outcome"], record["caller"]) == ("internal", None)
+
+
 def test_a_broken_identity_source_stops_the_call():
     def broken():
         raise SetupRequired("identity source is misconfigured")
@@ -433,6 +457,11 @@ def test_conventions_catch_the_usual_mistakes():
         """More rows than any tool may return."""
         return {}
 
+    @tool(toolset="t")
+    async def not_awaited() -> dict:
+        """A tool the framework would not wait for."""
+        return {}
+
     def only(fn):
         return " | ".join(problems([spec_of(fn)]))
 
@@ -442,6 +471,7 @@ def test_conventions_catch_the_usual_mistakes():
     assert "needs a type annotation" in only(untyped)
     assert "hides the parameters" in only(anything)
     assert "max_rows must be between" in only(too_many)
+    assert "is an async function" in only(not_awaited)
     assert "more than one tool" in " | ".join(problems([spec_of(public_figures), spec_of(public_figures)]))
 
 

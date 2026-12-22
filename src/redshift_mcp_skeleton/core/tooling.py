@@ -108,7 +108,10 @@ def bind(
             unknown = sorted(set(arguments) - public_names)
             if unknown:
                 raise InvalidInput(f"unknown argument(s): {', '.join(unknown)}")
-            caller = identity()
+            who = identity()
+            if who is not None and not isinstance(who, Caller):
+                raise ToolFailure(f"the identity source returned {type(who).__name__}; expected a Caller or None")
+            caller = who
             passed = dict(arguments)
             if spec.caller_param:
                 if caller is None:

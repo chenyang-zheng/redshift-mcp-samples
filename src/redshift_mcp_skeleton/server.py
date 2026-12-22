@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence
 
 from mcp.server.mcpserver import MCPServer
 
-from .core import Before, ConventionError, Identity, SetupRequired, Translator, env_identity, register
+from .core import Before, ConventionError, Identity, SetupRequired, Translator, env_identity, register, spec_of
 from .redshift import translate_aws_error
 from .tools import examples, explore
 
@@ -109,6 +109,10 @@ def build(
     default = DEFAULT_TOOLSETS if toolsets is None else toolsets
     toolsets = TOOLSETS if toolsets is None else toolsets
     enabled = enabled_toolsets(env, toolsets, default)
+    for name, toolset in toolsets.items():
+        for spec in map(spec_of, toolset.TOOLS):
+            if spec.toolset != name:  # it would silently not be served
+                raise ConventionError(f"tool {spec.name!r} is declared for toolset {spec.toolset!r} but listed in {name!r}")
     instructions = "\n".join([ABOUT, *(toolsets[name].INSTRUCTIONS for name in enabled), data_rules])
     mcp = MCPServer(SERVER_NAME, instructions=instructions, log_level="WARNING")
     register(

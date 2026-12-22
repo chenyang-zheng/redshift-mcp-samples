@@ -76,6 +76,8 @@ def problems(specs: Iterable[ToolSpec]) -> list[str]:
         seen.add(spec.name)
         if len(spec.description) < MIN_DESCRIPTION_CHARS:
             found.append(f"{where}: needs a description (docstring) that tells the model what it answers")
+        if inspect.iscoroutinefunction(spec.fn) or inspect.isasyncgenfunction(spec.fn):
+            found.append(f"{where}: is an async function, which the framework does not await; write it with plain `def`")
         if not 1 <= spec.max_rows <= HARD_MAX_ROWS:
             found.append(f"{where}: max_rows must be between 1 and {HARD_MAX_ROWS}")
 
