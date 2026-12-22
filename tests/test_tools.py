@@ -57,8 +57,9 @@ def test_query_keeps_max_rows_within_bounds(use, asked, got):
 
 def test_a_sql_error_in_model_written_sql_is_the_models_to_correct(use):
     use(failing('ERROR: column "regoin" does not exist'))
-    with pytest.raises(InvalidInput, match='column "regoin" does not exist'):
+    with pytest.raises(InvalidInput, match='column "regoin" does not exist') as caught:
         explore.query("SELECT regoin FROM t")
+    assert caught.value.source_ref == "b1"
     use(failing('ERROR: relation "mart.nope" does not exist'))
     with pytest.raises(InvalidInput, match="does not exist"):
         explore.describe_table("mart.nope")
@@ -66,8 +67,9 @@ def test_a_sql_error_in_model_written_sql_is_the_models_to_correct(use):
 
 def test_a_refusal_names_the_object_only_where_the_model_wrote_the_sql(use):
     use(failing("ERROR: permission denied for schema dwd"))
-    with pytest.raises(NotAllowed, match="permission denied for schema dwd"):
+    with pytest.raises(NotAllowed, match="permission denied for schema dwd") as caught:
         explore.query("SELECT * FROM dwd.fact_service_order")
+    assert caught.value.source_ref == "b1"
     with pytest.raises(PermissionDenied) as caught:
         examples.top_customers_by_cost(Caller("u_east"))
     assert "dwd" not in str(caught.value) and "dwd" in caught.value.detail

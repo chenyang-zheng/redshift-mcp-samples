@@ -30,15 +30,17 @@ log = logging.getLogger("redshift_mcp_skeleton")
 class ToolFailure(Exception):
     """Base class. Raised directly, it is an internal failure.
 
-    message  what the model reads (except for an internal failure)
-    detail   what only the operator should read; it goes to the server log
+    message     what the model reads (except for an internal failure)
+    detail      what only the operator should read; it goes to the server log
+    source_ref  the data source's id of the failed request, for the audit record
     """
 
     category = "internal"
 
-    def __init__(self, message: str = "", *, detail: str | None = None):
+    def __init__(self, message: str = "", *, detail: str | None = None, source_ref: str | None = None):
         super().__init__(message)
         self.detail = detail
+        self.source_ref = source_ref
 
 
 class InvalidInput(ToolFailure):

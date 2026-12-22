@@ -12,7 +12,8 @@ annotations. How the function gets its data is its own business: the
 framework never looks inside.
 
 `register` wraps each function so that every call, of every tool, goes
-through the same steps:
+through the same steps (a call that fails step 1 ends there, without an
+audit record):
 
     1. arguments are validated against the annotations     (by the MCP SDK)
     2. the caller is resolved and passed in, if the function asks for one
@@ -134,6 +135,7 @@ def bind(spec: ToolSpec, *, identity: Identity, translators: Iterable[Translator
     def call(**arguments: Any) -> dict:
         started = time.monotonic()
         caller: Caller | None = None
+        value: Any = None
 
         def write_audit(outcome: str, **more: Any) -> None:
             audit.record(
@@ -161,12 +163,19 @@ def bind(spec: ToolSpec, *, identity: Identity, translators: Iterable[Translator
                         "this tool answers on behalf of a user, and the server has no caller identity configured"
                     )
                 passed[spec.caller_param] = caller
-            payload = _shape(spec, spec.fn(**passed))
+            value = spec.fn(**passed)
+            payload = _shape(spec, value)
         except Exception as exc:
             category, text, reference = classify(exc, translators)
-            write_audit(category, reference=reference)
+            # The function may have failed, or succeeded with a result that is refused.
+            write_audit(category, reference=reference, source_ref=getattr(exc if value is None else value, "source_ref", None))
             raise ToolError(text) from None
-        write_audit("ok", row_count=payload.get("row_count"), truncated=payload.get("truncated"))
+        write_audit(
+            "ok",
+            row_count=payload.get("row_count"),
+            truncated=payload.get("truncated"),
+            source_ref=getattr(value, "source_ref", None),
+        )
         return payload
 
     call.__signature__ = signature.replace(parameters=public, return_annotation=dict)  # type: ignore[attr-defined]

@@ -126,7 +126,7 @@ flowchart TB
 | 3 调用工具函数 | 取数，方式自定 | 见“怎么写一个工具” |
 | 4 统一返回形状 | 按行数和大小截断，并说明是否截断 | 见“返回结果” |
 | 5 错误分类 | 把失败归入五类之一，告诉模型下一步该做什么 | 见“错误分类” |
-| 6 审计记录 | 成功或失败都写一条 | 见“审计记录” |
+| 6 审计记录 | 通过第 1 步的调用，成功或失败都写一条 | 见“审计记录” |
 
 ## 怎么写一个工具
 
@@ -247,14 +247,15 @@ def top_customers_by_cost(caller: Caller, top_n: TopN = 10) -> Result:
 
 ## 审计记录
 
-每次调用写一条 JSON，输出到名为 `redshift_mcp_skeleton.audit` 的日志器，默认进 stderr。
+通过参数校验的每次调用写一条 JSON，不论成功还是失败，输出到名为 `redshift_mcp_skeleton.audit` 的日志器，默认进 stderr。
 
 ```json
-{"time": "2026-12-21T16:31:44.008+00:00", "tool": "top_customers_by_cost", "caller": "u_east", "outcome": "ok", "duration_ms": 1312, "arguments": {"top_n": 2}, "row_count": 2, "truncated": false}
+{"time": "2026-12-21T16:31:44.008+00:00", "tool": "top_customers_by_cost", "caller": "u_east", "outcome": "ok", "duration_ms": 1312, "arguments": {"top_n": 2}, "row_count": 2, "truncated": false, "source_ref": "<语句编号>:3"}
 ```
 
+- `source_ref` 是数据源那边的请求编号，不返回给模型。用积木取数时，它是 Data API 的语句编号，24 小时内可用 `aws redshift-data describe-statement` 查到 Redshift 查询编号。返回 `dict` 的工具成功时没有这一项。
 - 结果数据从不进入审计记录。
-- 参数值默认记录，超过 200 个字符的截断。参数可能含自由文本或个人信息的工具，设 `@tool(log_args=False)`，这时只记录参数名。
+- 参数值默认记录，超过 4000 个字符的截断，并标明原来有多少字符。参数可能含自由文本或个人信息的工具，设 `@tool(log_args=False)`，这时只记录参数名。
 - `log_args` 只管审计记录。数据库报错可能引用参数值，这类原文会进服务端日志，所以要限制谁能读服务端日志。
 - 要把记录送到自己的审计系统，给这个日志器加一个处理器即可。
 
@@ -442,7 +443,7 @@ Serverless 加只读角色的策略示例（这一组合实测过）。尖括号
 - 批量请求里的参数绑定需要较新的 AWS SDK。本项目在 boto3 1.45.3 上实测，依赖声明也以此为下限。
 - 语句守卫不接受美元符号引用的文本（`$$...$$`），请用单引号。
 - SQL 模板的占位符不能以守卫禁用的关键字命名，例如 `:start`、`:set`。改用 `:start_date` 这样的名字。
-- 参数类型不合格时的报错文字由 MCP 开发包生成，不带类别前缀，但同样会在工具函数执行前拦下。
+- 参数类型不合格时的报错文字由 MCP 开发包生成，不带类别前缀，但同样会在工具函数执行前拦下。这类调用也没有审计记录，因为框架还没有接手。
 - `list_tables` 读的是系统目录表 `pg_class`，不包含外部表（Spectrum）。
 - `describe_table` 的类型取自结果集元数据，例如 `varchar`、`int8`、`numeric`，不带长度和精度。对开启了行级安全的视图，没有会话变量时样例为 0 行。
 - `data_api.py` 里有一处针对 botocore 的规避：部分版本（见于 1.45.3）在语句失败时会把 Data API 返回的 `Error` 字段误当成自己的错误结构而崩溃。规避代码在没有该问题的版本上不产生影响。

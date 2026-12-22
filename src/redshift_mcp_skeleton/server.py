@@ -90,7 +90,6 @@ def build(env: Mapping[str, str] | None = None) -> MCPServer:
 def main() -> None:
     # stdout carries the MCP protocol, so logs (and audit records) go to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    logging.getLogger("redshift_mcp_skeleton.audit").setLevel(logging.INFO)
     try:
         mcp = build()
     except (SetupRequired, ConventionError) as e:

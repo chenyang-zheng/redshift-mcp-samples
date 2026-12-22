@@ -48,10 +48,6 @@ class QueryError(ToolFailure):
     model can read the error and correct its SQL (see tools/explore.py).
     """
 
-    def __init__(self, message: str, statement_id: str | None = None, *, detail: str | None = None):
-        super().__init__(message, detail=detail)
-        self.statement_id = statement_id
-
 
 class QueryTimeout(QueryError):
     category = "try_again_later"
@@ -69,10 +65,9 @@ class PermissionDenied(QueryError):
 
 @dataclass
 class QueryResult(Result):
-    """A Result plus what the Data API reported about the statement."""
+    """A Result plus the column types. Its source_ref is the Data API statement id."""
 
     column_types: list[str] = field(default_factory=list)
-    statement_id: str = ""
 
 
 def _convert(cell: dict, type_name: str) -> Any:
@@ -144,14 +139,14 @@ class DataApi:
             if status in _TERMINAL:
                 message = _error_of(desc)
                 if _PERMISSION_DENIED.match(message):
-                    raise PermissionDenied("the database does not let this server read that data", statement_id, detail=message)
-                raise QueryError(message, statement_id)
+                    raise PermissionDenied("the database does not let this server read that data", detail=message, source_ref=statement_id)
+                raise QueryError(message, source_ref=statement_id)
             if time.monotonic() >= deadline:
                 try:
                     self.client.cancel_statement(Id=statement_id)
                 except Exception:  # already finished or not cancellable
                     pass
-                raise QueryTimeout(f"Statement {statement_id} cancelled after timeout", statement_id)
+                raise QueryTimeout(f"Statement {statement_id} cancelled after timeout", source_ref=statement_id)
             time.sleep(delay)
             delay = min(delay * 1.4, 1.0)
 
@@ -254,7 +249,7 @@ class DataApi:
 
     def _result(self, statement_id: str, desc: dict, max_rows: int | None) -> QueryResult:
         result = QueryResult(
-            statement_id=statement_id,
+            source_ref=statement_id,
             total_rows=max(int(desc.get("ResultRows", 0)), 0),
         )
         if desc.get("HasResultSet"):

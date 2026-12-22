@@ -87,7 +87,7 @@ def test_read_only_wraps_in_read_only_transaction_and_reads_middle_statement():
     result = DataApi(SETTINGS, client=client).read_only("SELECT region, n FROM mart.mv_x;")
     assert client.batches() == [["BEGIN READ ONLY", "SELECT region, n FROM mart.mv_x", "ROLLBACK"]]
     assert ("get_statement_result", {"Id": "b1:2"}) in client.calls
-    assert result.rows == [["华东", 7]] and result.statement_id == "b1:2"
+    assert result.rows == [["华东", 7]] and result.source_ref == "b1:2"
 
 
 def test_read_only_rejects_before_any_call():
@@ -99,8 +99,9 @@ def test_read_only_rejects_before_any_call():
 
 def test_failed_statement_reports_sql_error():
     client = FakeClient(describe=[{"Status": "FAILED", "Error": "ERROR: relation \"x\" does not exist"}])
-    with pytest.raises(QueryError, match="does not exist"):
+    with pytest.raises(QueryError, match="does not exist") as caught:
         DataApi(SETTINGS, client=client).read_only("SELECT * FROM x")
+    assert caught.value.source_ref == "b1"
 
 
 def test_failed_batch_reports_the_failing_substatement():

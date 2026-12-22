@@ -38,6 +38,7 @@ class Result:
     total_rows: int = 0  # rows the source produced; may exceed len(rows)
     as_of: str | date | datetime | None = None  # how current the data is
     notes: list[str] = field(default_factory=list)  # definitions, caveats
+    source_ref: str | None = None  # the data source's id of the request; audited, not shown to the model
 
     @property
     def row_count(self) -> int:

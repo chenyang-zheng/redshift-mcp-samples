@@ -28,9 +28,9 @@ def _sql_from_model(run: Callable[[], Any]) -> Any:
     except QueryTimeout:
         raise
     except PermissionDenied as e:
-        raise NotAllowed(e.detail) from None
+        raise NotAllowed(e.detail, source_ref=e.source_ref) from None
     except QueryError as e:
-        raise InvalidInput(str(e)) from None
+        raise InvalidInput(str(e), source_ref=e.source_ref) from None
 
 
 @tool(toolset="explore", max_rows=HARD_MAX_ROWS)

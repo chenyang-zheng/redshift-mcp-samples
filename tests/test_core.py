@@ -5,6 +5,9 @@ import functools
 import inspect
 import json
 import logging
+import os
+import subprocess
+import sys
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Optional
@@ -304,10 +307,48 @@ def test_audit_can_leave_argument_values_out_and_clips_long_ones(caplog):
         return {}
 
     bound(lookup)(name="张三")
-    bound(run_sql)(sql="SELECT " + "x" * 500)
+    bound(run_sql)(sql="SELECT " + "x" * 5000)
     private, clipped = audit_records(caplog)
     assert private["argument_names"] == ["name"] and "arguments" not in private and "张三" not in json.dumps(private, ensure_ascii=False)
-    assert len(clipped["arguments"]["sql"]) == 203 and clipped["arguments"]["sql"].endswith("...")
+    assert clipped["arguments"]["sql"] == "SELECT " + "x" * 3993 + "... [cut, 5007 characters in total]"
+
+
+def test_the_id_at_the_data_source_is_audited_and_not_shown_to_the_model(caplog):
+    @tool(toolset="t")
+    def found() -> Result:
+        """A result the data source can be asked about."""
+        return Result(columns=["n"], rows=[[1]], total_rows=1, source_ref="stmt-1")
+
+    @tool(toolset="t")
+    def failed() -> dict:
+        """A request that failed at the data source."""
+        raise ToolFailure("syntax error", source_ref="stmt-2")
+
+    @tool(toolset="t")
+    def refused() -> Result:
+        """A result that is too large to return."""
+        return Result(columns=["t"], rows=[["x" * MAX_RESULT_CHARS]], total_rows=1, source_ref="stmt-3")
+
+    assert "stmt-1" not in json.dumps(bound(found)())
+    for fn in (failed, refused):
+        with pytest.raises(ToolError) as caught:
+            bound(fn)()
+        assert "stmt-" not in str(caught.value)
+    assert [r["source_ref"] for r in audit_records(caplog)] == ["stmt-1", "stmt-2", "stmt-3"]
+
+
+def test_audit_records_appear_without_the_servers_own_entry_point():
+    script = (
+        "import asyncio\n"
+        "from redshift_mcp_skeleton.server import build\n"
+        "try: asyncio.run(build({}).call_tool('query', {'sql': 'DROP TABLE t'}))\n"
+        "except Exception: pass\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("REDSHIFT_MCP_")}
+    env |= {"REDSHIFT_MCP_WORKGROUP": "wg", "REDSHIFT_MCP_DATABASE": "db", "REDSHIFT_MCP_ALLOW_SUPERUSER": "1",
+            "AWS_DEFAULT_REGION": "us-east-1", "AWS_EC2_METADATA_DISABLED": "true"}
+    run = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    assert '"tool": "query"' in run.stderr and run.stdout == ""  # stdout belongs to the MCP protocol
 
 
 # ---- conventions ------------------------------------------------------------
