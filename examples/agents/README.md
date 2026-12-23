@@ -34,9 +34,9 @@
 
 ### 调用失败时返回什么
 
-失败文字以类别开头，客户端或模型据此决定下一步。
+失败文字里带有类别，客户端或模型据此决定下一步。类别前面还有 MCP 开发包加上的 `Error executing tool <工具名>: `，程序要在文字里查找类别。
 
-| 情况 | 返回的开头 | 该做什么 |
+| 情况 | 类别 | 该做什么 |
 |---|---|---|
 | 写语句、多条语句、SQL 写错、起止月份颠倒 | `invalid_input:` | 改参数重试 |
 | 参数类型或取值不合格，如大区填了不存在的值 | 开发包的校验报错，不带类别前缀 | 改参数重试 |
@@ -99,7 +99,7 @@ uv run python examples/agents/call_tools.py --call query '{"sql": "SELECT 1 AS o
 `--list` 的输出节选（实际运行结果）：
 
 ```text
-5 tool(s) can be called:
+2 tool(s) can be called:
 
   region_monthly_trend
     Monthly trend of one sales region: service orders, service cost and SLA rate.
@@ -166,14 +166,21 @@ sequenceDiagram
     participant M as 模型
     participant S as MCP 服务
     participant R as Redshift
-    U->>A: 华东前三个月的工单量和 SLA？
-    A->>M: 问题 + 工具列表 + 使用说明
-    M-->>A: 调用 region_monthly_trend(华东, 2026-01, 2026-03)
+    Note over A,S: 启动时一次
+    A->>S: 启动服务，initialize 握手
+    S-->>A: 使用说明
+    A->>S: list_tools
+    S-->>A: 工具列表（名称、描述、参数表）
+    Note over U,R: 每次提问
+    U->>A: 华东 2026 年前三个月的工单量和 SLA？
+    A->>M: 问题 + 工具列表 + 系统提示（含使用说明）
+    M-->>A: 请调用 region_monthly_trend(华东, 2026-01, 2026-03)
     A->>S: call_tool
-    S->>S: 校验参数、注入调用者
+    S->>S: 校验参数，确定调用者
     S->>R: 只读事务里执行 SQL 模板
     R-->>S: 行
-    S-->>A: 统一形状的结果，写一条审计记录
+    S->>S: 统一结果形状，写审计记录
+    S-->>A: 结果
     A->>M: 工具结果
     M-->>A: 用结果组织回答
     A-->>U: 回答，带数据日期和口径
@@ -189,7 +196,7 @@ tools the agent can call: region_monthly_trend, top_customers_by_cost
 抱歉，当前数据服务出现了认证问题（AWS 凭证缺失或已过期），无法获取数据。请联系服务器管理员重新登录/刷新 AWS 凭证后再试。具体错误类别：setup_required。
 ```
 
-这条记录说明了三件事：模型从问题里正确选出了工具并填对了三个参数；失败以类别开头返回；模型按 `setup_required` 的含义告诉用户该修什么，没有编造数据。
+这条记录说明了三件事：模型从问题里正确选出了工具并填对了三个参数；失败带着类别返回；模型按 `setup_required` 的含义告诉用户该修什么，没有编造数据。
 
 可以拿来试的问题，以及预期模型会调用的工具（预期，不是运行记录）：
 
