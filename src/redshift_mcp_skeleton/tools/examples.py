@@ -20,13 +20,10 @@ from typing import Literal
 
 from ..core import Caller, InvalidInput, Result, tool
 from ..core.params import Month, TopN
+from ..instructions import load
 from ..redshift import SqlTemplates, default_api
 
-INSTRUCTIONS = """\
-Fixed tools (prefer them over writing SQL when one matches the question; their definitions are reviewed):
-- region_monthly_trend: monthly service orders, cost and SLA rate of one region.
-- top_customers_by_cost: the customers with the highest service cost that the current user may see.
-"""
+INSTRUCTIONS = load("examples")
 
 SQL = SqlTemplates(Path(__file__).parent / "sql")
 

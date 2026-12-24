@@ -2,12 +2,13 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from redshift_mcp_skeleton import server
+from redshift_mcp_skeleton import instructions, server
 from redshift_mcp_skeleton.core import Caller, ConventionError, NotAllowed, SetupRequired, TryAgainLater, tool
 
 
@@ -33,6 +34,12 @@ def test_explore_and_the_per_user_examples_cannot_be_combined(caller):
 def test_an_unknown_toolset_is_a_setup_error():
     with pytest.raises(SetupRequired, match="unknown toolset"):
         server.build({"REDSHIFT_MCP_TOOLSETS": "explore,admin"})
+
+
+def test_every_instruction_file_reaches_a_model_word_for_word():
+    served = [server.build({"REDSHIFT_MCP_TOOLSETS": name}).instructions for name in server.TOOLSETS]
+    texts = {p.name: p.read_text(encoding="utf-8") for p in Path(instructions.__file__).parent.glob("*.md")}
+    assert texts and [name for name, text in texts.items() if not any(text in s for s in served)] == []
 
 
 @pytest.mark.parametrize("toolset", sorted(server.TOOLSETS))

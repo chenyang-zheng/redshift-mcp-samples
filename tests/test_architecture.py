@@ -14,8 +14,9 @@ SRC = Path(redshift_mcp_skeleton.__file__).parent
 ALLOWED = {
     "core": (set(), {"mcp", "pydantic"}),
     "redshift": ({"core"}, {"boto3", "botocore"}),
-    "tools": ({"core", "redshift"}, set()),
-    "server": ({"core", "redshift", "tools"}, {"mcp"}),
+    "instructions": (set(), set()),
+    "tools": ({"core", "redshift", "instructions"}, set()),
+    "server": ({"core", "redshift", "instructions", "tools"}, {"mcp"}),
 }
 
 
@@ -53,7 +54,7 @@ def test_dependencies_point_one_way_and_no_library_is_added_unnoticed():
 
 
 def test_packages_use_only_what_the_other_one_exports():
-    public = {f"{PACKAGE}.core", f"{PACKAGE}.core.params", f"{PACKAGE}.redshift", f"{PACKAGE}.tools"}
+    public = {f"{PACKAGE}.core", f"{PACKAGE}.core.params", f"{PACKAGE}.redshift", f"{PACKAGE}.instructions", f"{PACKAGE}.tools"}
     wrong = [
         f"{path.relative_to(SRC)} imports {module}"
         for part, path in files()

@@ -11,14 +11,10 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from ..core import HARD_MAX_ROWS, InvalidInput, NotAllowed, Result, tool
+from ..instructions import load
 from ..redshift import PermissionDenied, QueryError, QueryTimeout, catalog, default_api
 
-INSTRUCTIONS = """\
-Exploring the database:
-1. Call list_tables to see the tables and views you are allowed to read.
-2. Call describe_table for the columns and a few sample rows of the one you need.
-3. Write ONE SELECT statement and call query. Aggregate in SQL instead of fetching many rows.
-"""
+INSTRUCTIONS = load("explore")
 
 
 def _sql_from_model(run: Callable[[], Any]) -> Any:

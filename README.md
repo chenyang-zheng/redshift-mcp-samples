@@ -313,7 +313,19 @@ def monthly_orders(region: Region, year: int) -> Result:
 - 想保留自带的工具集，写成 `toolsets={"explore": explore, "sales": sales}`，其中 `explore` 来自 `redshift_mcp_skeleton.tools`。
 - 连接配置始终从进程的环境变量读取，不能作为参数传入。
 
-模型在每个会话开始时读一次使用说明，它由三段拼成：框架说明（`server.py` 的 `ABOUT`）、启用的工具集的 `INSTRUCTIONS`、数据规则 `data_rules`。
+### 使用说明
+
+客户端连接时，服务把一份使用说明交给它，由它放进模型的上下文。自带的文字都在 `src/redshift_mcp_skeleton/instructions/`，按下面的顺序拼成一份：
+
+| 顺序 | 文件 | 内容 | 你要做什么 |
+|---|---|---|---|
+| 1 | `about.md` | 返回结果怎么读，五类失败怎么处理 | 一般不用改 |
+| 2 | `explore.md`、`examples.md` | 这组工具什么时候用、按什么顺序用。只包含启用的工具集 | 自己的工具集写在模块的 `INSTRUCTIONS` 里 |
+| 3 | `data_rules.md` | 单位、口径、维度取值。现有内容是示例 | 换成自己的，用 `data_rules` 传入 |
+
+文字较长时也可以放进自己项目的文件，例如 `data_rules=Path("data_rules.md").read_text(encoding="utf-8")`。这些文件会原样交给模型，不要在里面写给人看的备注。
+
+单个工具的描述不在这里，它是函数的文档字符串，和参数写在一起，改工具时不容易漏改。
 
 ### 调用者身份
 
@@ -362,6 +374,8 @@ flowchart LR
     T --> R["redshift/<br/>取数积木，可选"]
     R --> C["core/<br/>工具契约和调用流程"]
     T --> C
+    S --> I["instructions/<br/>给模型的使用说明"]
+    T --> I
 ```
 
 `core/` 不知道数据从哪来，`redshift/` 不知道有 MCP。所以换数据源不动前者，换协议不动后者。
@@ -376,7 +390,7 @@ flowchart LR
 | 4 | `core/caller.py`、`core/result.py`、`core/errors.py` | 身份、返回形状、失败类别 |
 | 5 | `redshift/data_api.py` | SQL 怎么在只读事务里执行，怎么超时取消 |
 | 6 | `redshift/guard.py` | 怎么判断一条 SQL 只读，为什么它不能当作唯一防线 |
-| 7 | `server.py` | 各部分怎么拼起来 |
+| 7 | `instructions/`、`server.py` | 模型读到的使用说明，以及各部分怎么拼起来 |
 | 需要时 | `core/paging.py`、`core/audit.py`、`core/conventions.py`、`core/params.py`、`redshift/config.py`、`redshift/catalog.py`、`redshift/templates.py` | 分页、审计、约定检查、参数类型、连接配置、表目录、SQL 模板 |
 
 ## 自带的工具
