@@ -90,6 +90,8 @@ flowchart LR
     S -.-> R
     S -.-> C
     T -.-> C
+    S --> I["instructions/<br/>给模型的使用说明"]
+    T --> I
 ```
 
 箭头表示“可以引用”，反方向一律不允许。
@@ -99,6 +101,7 @@ flowchart LR
 | `core/` | 工具契约、身份、返回形状、错误分类、审计、约定检查 | MCP 官方开发包、pydantic | Redshift、AWS、任何业务 |
 | `redshift/` | 连接、执行、语句检查、目录查询 | AWS SDK | MCP 协议、具体工具 |
 | `tools/` | 把取数能力变成模型可用的通用工具 | 无新增 | 具体业务场景 |
+| `instructions/` | 存放给模型的使用说明，`X.py` 用的放在 `instructions/X.py` | 无 | 取数细节、工具的实现 |
 | `server.py` | 读配置并组装 | MCP 官方开发包 | 取数细节 |
 | `examples/` | 场景、客户端、框架集成、部署与 CI | 各自声明 | 不限 |
 
@@ -240,3 +243,4 @@ Identity = Callable[[], "Caller | None"]
 |---|---|---|
 | 2026-12-22 | 第一版 P1 到 P8 | chenyang-zheng |
 | 2026-12-22 | 增加 P9 小而深 | chenyang-zheng |
+| 2026-12-24 | P5 增加模块 `instructions/` | chenyang-zheng |
