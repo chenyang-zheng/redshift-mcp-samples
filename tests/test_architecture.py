@@ -54,14 +54,26 @@ def test_dependencies_point_one_way_and_no_library_is_added_unnoticed():
 
 
 def test_packages_use_only_what_the_other_one_exports():
-    public = {f"{PACKAGE}.core", f"{PACKAGE}.core.params", f"{PACKAGE}.redshift", f"{PACKAGE}.instructions", f"{PACKAGE}.tools"}
+    public = {f"{PACKAGE}.core", f"{PACKAGE}.core.params", f"{PACKAGE}.redshift", f"{PACKAGE}.tools"}
     wrong = [
         f"{path.relative_to(SRC)} imports {module}"
         for part, path in files()
         for module, _ in imports(path)
-        if module.startswith(PACKAGE + ".") and module.split(".")[1] != part and module not in public
+        if module.startswith(PACKAGE + ".") and module.split(".")[1] not in (part, "instructions") and module not in public
     ]
     assert wrong == []
+
+
+def test_the_instructions_for_a_module_are_under_the_same_path():
+    folder = SRC / "instructions"
+    texts = {p.relative_to(folder) for p in folder.rglob("*.py") if p.name != "__init__.py"}
+    used = {
+        (path.relative_to(SRC), Path(*module.split(".")[2:]).with_suffix(".py"))
+        for _, path in files()
+        for module, _ in imports(path)
+        if module.startswith(f"{PACKAGE}.instructions")
+    }
+    assert texts and used == {(text, text) for text in texts}
 
 
 def test_no_module_imports_itself_through_others():

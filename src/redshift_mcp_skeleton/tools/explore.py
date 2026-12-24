@@ -11,10 +11,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from ..core import HARD_MAX_ROWS, InvalidInput, NotAllowed, Result, tool
-from ..instructions import load
+from ..instructions.tools.explore import INSTRUCTIONS
 from ..redshift import PermissionDenied, QueryError, QueryTimeout, catalog, default_api
-
-INSTRUCTIONS = load("explore")
 
 
 def _sql_from_model(run: Callable[[], Any]) -> Any:

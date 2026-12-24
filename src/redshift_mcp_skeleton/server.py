@@ -3,7 +3,7 @@
     core/          the tool contract and what happens around every call
     redshift/      optional building blocks to get data out of Amazon Redshift
     tools/         toolsets; REDSHIFT_MCP_TOOLSETS picks the ones this process serves
-    instructions/  what the model is told about the server, as text files
+    instructions/  what the model is told about the server, one module for each module that uses it
 
 To serve your own tools, leave this file alone and write an entry point that
 calls `main` with the parts you want to replace (see build):
@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence
 from mcp.server.mcpserver import MCPServer
 
 from .core import Before, ConventionError, Identity, SetupRequired, Translator, env_identity, register, spec_of
-from .instructions import load
+from .instructions.server import DATA_RULES, RESULTS_AND_FAILURES
 from .redshift import translate_aws_error
 from .tools import examples, explore
 
@@ -44,16 +44,6 @@ class Toolset(Protocol):
 
 TOOLSETS: Mapping[str, Toolset] = {"explore": explore, "examples": examples}
 DEFAULT_TOOLSETS = ("explore",)
-
-# The model reads the instructions once per session. This first part is about
-# the framework and rarely changes.
-ABOUT = load("about")
-
-# This part is where you teach the model about YOUR data: which schema to
-# read, how measures aggregate, what dimension values look like. The example
-# rules below describe a service-order data mart built on pre-aggregated
-# materialized views (see examples/sql); replace them.
-DATA_RULES = load("data_rules")
 
 
 def enabled_toolsets(env: Mapping[str, str], toolsets: Mapping[str, Toolset], default: Iterable[str]) -> list[str]:
@@ -95,7 +85,7 @@ def build(
         for spec in map(spec_of, toolset.TOOLS):
             if spec.toolset != name:  # it would silently not be served
                 raise ConventionError(f"tool {spec.name!r} is declared for toolset {spec.toolset!r} but listed in {name!r}")
-    instructions = "\n".join([ABOUT, *(toolsets[name].INSTRUCTIONS for name in enabled), data_rules])
+    instructions = "\n".join([RESULTS_AND_FAILURES, *(toolsets[name].INSTRUCTIONS for name in enabled), data_rules])
     mcp = MCPServer(SERVER_NAME, instructions=instructions, log_level="WARNING")
     register(
         mcp,

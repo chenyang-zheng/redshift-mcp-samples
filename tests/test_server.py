@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -36,10 +35,11 @@ def test_an_unknown_toolset_is_a_setup_error():
         server.build({"REDSHIFT_MCP_TOOLSETS": "explore,admin"})
 
 
-def test_every_instruction_file_reaches_a_model_word_for_word():
+def test_every_instruction_reaches_a_model_word_for_word():
     served = [server.build({"REDSHIFT_MCP_TOOLSETS": name}).instructions for name in server.TOOLSETS]
-    texts = {p.name: p.read_text(encoding="utf-8") for p in Path(instructions.__file__).parent.glob("*.md")}
-    assert texts and [name for name, text in texts.items() if not any(text in s for s in served)] == []
+    modules = (instructions.server, instructions.tools.explore, instructions.tools.examples)
+    texts = {f"{m.__name__}.{name}": text for m in modules for name, text in vars(m).items() if name.isupper()}
+    assert len(texts) == 4 and [name for name, text in texts.items() if not any(text in s for s in served)] == []
 
 
 @pytest.mark.parametrize("toolset", sorted(server.TOOLSETS))

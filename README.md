@@ -315,15 +315,15 @@ def monthly_orders(region: Region, year: int) -> Result:
 
 ### 使用说明
 
-客户端连接时，服务把一份使用说明交给它，由它放进模型的上下文。自带的文字都在 `src/redshift_mcp_skeleton/instructions/`，按下面的顺序拼成一份：
+客户端连接时，服务把一份使用说明交给它，由它放进模型的上下文。自带的文字都在 `src/redshift_mcp_skeleton/instructions/`，路径与使用它的源码相同：`tools/explore.py` 用的说明就在 `instructions/tools/explore.py`。它们按下面的顺序拼成一份：
 
-| 顺序 | 文件 | 内容 | 你要做什么 |
+| 顺序 | 位置 | 内容 | 你要做什么 |
 |---|---|---|---|
-| 1 | `about.md` | 返回结果怎么读，五类失败怎么处理 | 一般不用改 |
-| 2 | `explore.md`、`examples.md` | 这组工具什么时候用、按什么顺序用。只包含启用的工具集 | 自己的工具集写在模块的 `INSTRUCTIONS` 里 |
-| 3 | `data_rules.md` | 单位、口径、维度取值。现有内容是示例 | 换成自己的，用 `data_rules` 传入 |
+| 1 | `server.py` 的 `RESULTS_AND_FAILURES` | 返回结果怎么读，五类失败怎么处理 | 一般不用改 |
+| 2 | `tools/explore.py`、`tools/examples.py` 的 `INSTRUCTIONS` | 这组工具什么时候用、按什么顺序用。只包含启用的工具集 | 自己的工具集写在模块的 `INSTRUCTIONS` 里 |
+| 3 | `server.py` 的 `DATA_RULES` | 单位、口径、维度取值。现有内容是示例 | **换成自己的**，用 `data_rules` 传入。不换的话，模型会按示例数据的规则查你的库 |
 
-文字较长时也可以放进自己项目的文件，例如 `data_rules=Path("data_rules.md").read_text(encoding="utf-8")`。这些文件会原样交给模型，不要在里面写给人看的备注。
+只有引号里的文字会交给模型，给人看的备注写成 Python 注释。
 
 单个工具的描述不在这里，它是函数的文档字符串，和参数写在一起，改工具时不容易漏改。
 

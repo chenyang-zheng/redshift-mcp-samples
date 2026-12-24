@@ -20,10 +20,8 @@ from typing import Literal
 
 from ..core import Caller, InvalidInput, Result, tool
 from ..core.params import Month, TopN
-from ..instructions import load
+from ..instructions.tools.examples import INSTRUCTIONS
 from ..redshift import SqlTemplates, default_api
-
-INSTRUCTIONS = load("examples")
 
 SQL = SqlTemplates(Path(__file__).parent / "sql")
 
